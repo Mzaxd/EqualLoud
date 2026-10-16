@@ -152,7 +152,21 @@
   },
   "pro": {
     "label": "专业",
-    "toggle": "切换专业模式"
+    "toggle": "切换专业模式",
+    "controlsTitle": "专业调整",
+    "maxBoost": "最大提升",
+    "maxCut": "最大衰减",
+    "ceiling": "真峰值上限",
+    "maxBoostTip": "安静内容向目标响度提升的上限。调低可让安静的素材保留更自然的音量。",
+    "maxCutTip": "响亮内容向目标响度压低的上限。调低可让响亮的素材不被压得太狠。",
+    "ceilingTip": "输出音频真峰值的最高电平，超过即被压限器压回、防止破音。调高：压限介入更少，保留动态和冲击力，但防爆音余量变薄，到 0 有失真风险；调低：压限更早介入，声音被压平、冲击变弱，且并不会更安静。默认 -1 符合 EBU R128 行业标准，通常无需改动。",
+    "strength": "归一化强度",
+    "strengthTip": "每次修正所需响度差的比例。100% = 完全拉平；调低更温和，但内容不会完全到达目标响度。提升/衰减上限仍然生效。",
+    "response": "反应速度",
+    "responseTip": "增益跟随测量变化的快慢：快 = 响应及时但过渡更突兀；慢 = 过渡柔和、不易察觉。标准为出厂调优的手感。",
+    "responseFast": "快",
+    "responseNormal": "标准",
+    "responseSlow": "慢"
   },
   "analysis": {
     "truePeak": "真峰值",
@@ -162,12 +176,25 @@
   "preset": {
     "group": "响度预设",
     "streaming": "流媒体",
-    "podcast": "播客",
     "broadcast": "广播",
     "sources": {
       "streaming": "−14 LUFS：Spotify、YouTube、TIDAL 的归一化目标。",
-      "podcast": "−16 LUFS：Apple Podcasts、AES 推荐的播客标准。",
       "broadcast": "−23 LUFS：欧洲广播联盟 EBU R128 标准。"
     }
+  },
+  "presetEditor": {
+    "title": "预设管理",
+    "namePlaceholder": "预设名称",
+    "apply": "应用",
+    "edit": "编辑预设",
+    "delete": "删除",
+    "confirmDelete": "确认删除？",
+    "restore": "恢复出厂预设",
+    "active": "使用中",
+    "empty": "还没有预设——在弹窗里点 ＋ 新增一个吧。",
+    "addPreset": "新增预设",
+    "defaultName": "预设 {n}",
+    "notePlaceholder": "说明（显示在 ? 气泡里）",
+    "noteEmpty": "暂无说明——点齿轮可以添加。"
   }
 }

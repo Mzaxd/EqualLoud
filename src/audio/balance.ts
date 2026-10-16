@@ -33,13 +33,16 @@ export const WARMUP_FULL_TRUST_BLOCKS = 4
 export const DEFAULT_MIN_GAIN = -60
 
 /**
- * All knobs of the balance-decision control loop, gathered in one place so
- * the offline tuner (`eval/tune.ts`) can sweep them. Production callers pass
+ * All knobs of the balance-decision control loop, gathered in one place so the
+ * offline tuner (`eval/tune.ts`) can sweep them. Production callers pass
  * nothing and get these defaults; the simulator/tuner inject alternatives.
  *
  * Fields:
  *   minBlocks — blockCount threshold below which shortTerm is untrusted (→ 0 dB).
  *   minGainDb — hard floor on the decided gain (attenuation ceiling).
+ *   strength — fraction of the needed correction to apply (0–1, default 1).
+ *     Applied BEFORE the clamps so the boost/cut ceilings still bound the
+ *     softened correction; the warm-up cap keeps protecting afterwards.
  *
  * The +12 dB positive-gain ceiling is *not* here: it is per-tab
  * (`BalanceableTab.maxGainDb`) because it is a user setting, not a loop tune.
@@ -47,6 +50,8 @@ export const DEFAULT_MIN_GAIN = -60
 export interface BalanceParams {
   minBlocks: number
   minGainDb: number
+  /** Fraction of the raw correction to apply. Defaults to 1 (full). */
+  strength?: number
   /** While blockCount < warmupFullTrustBlocks, clamp positive gains to this. Omit to disable. */
   warmupBoostCapDb?: number
   /** Trust threshold for the warm-up cap. Required when warmupBoostCapDb is set. */
@@ -119,7 +124,7 @@ export function computeBalanceGains(
       continue
     }
 
-    const raw = targetLufs - tab.shortTerm
+    const raw = (targetLufs - tab.shortTerm) * (params.strength ?? 1)
     let clamped = Math.max(params.minGainDb, Math.min(tab.maxGainDb, raw))
     if (
       clamped > 0 &&
@@ -137,7 +142,8 @@ export function computeBalanceGains(
 /**
  * Whether a balance run should be skipped because one ran too recently.
  * `lastRunMs` and `nowMs` are epoch milliseconds (e.g. Date.now()).
+ * `periodMs` overrides {@link BALANCE_THROTTLE_MS} (the reaction-speed tier).
  */
-export function shouldThrottleBalance(lastRunMs: number, nowMs: number): boolean {
-  return nowMs - lastRunMs < BALANCE_THROTTLE_MS
+export function shouldThrottleBalance(lastRunMs: number, nowMs: number, periodMs = BALANCE_THROTTLE_MS): boolean {
+  return nowMs - lastRunMs < periodMs
 }

@@ -2,7 +2,6 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { BIG_GAIN_BADGE_DB } from '@/audio/config'
 import { useTabsStore, hasEnoughSamples } from '@/stores/tabs'
 
 /**
@@ -37,11 +36,19 @@ function formatMicro(tab: { integrated?: number; lra?: number }): string {
   return `${i!.toFixed(0)} LUFS · ${l!.toFixed(0)} LU`
 }
 
+/**
+ * "Big boost" emphasis threshold: ~80% of the boost ceiling, recomputed from
+ * the live Pro setting (2.1) instead of the old compile-time constant — a user
+ * who caps boosting at +12 dB should see +10 flagged as big, not wait for +19.
+ */
+const bigGainBadgeDb = computed(() =>
+  Math.round(Math.max(1, tabsStore.settings.maxBoostDb) * 0.8),
+)
+
 /** Tailwind-style class for the gain badge: big boost → bright honey, normal
- *  boost → honey, cut (attenuation) → cool blue. The "big" threshold lives in
- *  config (BIG_GAIN_BADGE_DB) so it tracks the boost ceiling, not a magic 10. */
+ *  boost → honey, cut (attenuation) → cool blue. */
 function gainClass(gainDb: number): string {
-  if (gainDb >= 0) return Math.abs(gainDb) >= BIG_GAIN_BADGE_DB ? 'gain big' : 'gain'
+  if (gainDb >= 0) return Math.abs(gainDb) >= bigGainBadgeDb.value ? 'gain big' : 'gain'
   return 'gain cut'
 }
 

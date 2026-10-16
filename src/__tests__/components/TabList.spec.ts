@@ -33,6 +33,8 @@ function mockStore(
     useTabsStore: () => ({
       tabs: overrides.tabs ?? [],
       isAutoBalancing: overrides.isAutoBalancing ?? true,
+      // 2.1: the gain-badge "big" threshold derives from the live boost cap.
+      settings: { enabled: true, targetLufs: -14, maxBoostDb: 24, maxCutDb: 60 },
       toggleBalance: overrides.toggleBalance ?? vi.fn(async () => true),
     }),
     hasEnoughSamples: (lufs: { blockCount: number }) => lufs.blockCount >= 1,

@@ -6,6 +6,8 @@
  * See PRD §9 for the rationale behind each default.
  */
 
+import type { UserPreset } from '@/messages/protocol'
+
 // ---------------------------------------------------------------------------
 // User-facing settings (persisted via chrome.storage.local by the SW)
 // ---------------------------------------------------------------------------
@@ -43,12 +45,70 @@ export const DEFAULT_MAX_GAIN_DB = 24
 export const DEFAULT_MIN_GAIN_DB = -60
 
 /**
- * Gain magnitude (dB) at/above which the popup badge switches to its "big
- * boost" emphasis colour. Derived from {@link DEFAULT_MAX_GAIN_DB} (the boost
- * ceiling) rather than being an independent magic number, so the two stay in
- * step if the ceiling is re-tuned. Roughly "80% of the way to the ceiling".
+ * Upper bound of the user-facing "max cut" Pro setting (positive magnitude).
+ * Matches the balance floor (−{@link DEFAULT_MIN_GAIN_DB}): at the default the
+ * user attenuation ceiling is effectively unbounded (pre-2.1 behaviour).
  */
-export const BIG_GAIN_BADGE_DB = Math.round(DEFAULT_MAX_GAIN_DB * 0.8)
+export const PRO_MAX_CUT_DB = 60
+
+/**
+ * True-Peak ceiling adjustable range for the Pro panel / presets. The factory
+ * default stays {@link DEFAULT_CEILING_DBTP} (−1 dBTP, EBU R128); the lower
+ * bound only exists so a corrupt value can never be un-clamped.
+ */
+export const CEILING_MIN_DBTP = -10
+export const CEILING_MAX_DBTP = 0
+
+/** Longest allowed user preset name (kept short for the popup segmented row). */
+export const PRESET_NAME_MAX = 24
+
+/** Longest allowed preset note (the "?" bubble wraps, but not forever). */
+export const PRESET_NOTE_MAX = 100
+
+/** Cap on the stored preset list — the popup row wraps, but not forever. */
+export const MAX_PRESETS = 20
+
+// ---------------------------------------------------------------------------
+// Normalisation strength + response speed (2.1 Pro settings)
+// ---------------------------------------------------------------------------
+
+/**
+ * Inclusive slider range for the "normalisation strength" percentage. The
+ * floor exists so the extension can never be dialed into a does-nothing
+ * state by accident — 10% is already extremely soft.
+ */
+export const STRENGTH_MIN_PCT = 10
+export const STRENGTH_MAX_PCT = 100
+
+/**
+ * User-facing reaction-speed tier. `scale` multiplies the gain-smoothing time
+ * constants (and divides the upward slew rate); `throttleMs` is the balance
+ * decision period in the SW. 'normal' equals the pre-2.1 tuned constants.
+ */
+export type ResponseSpeed = 'fast' | 'normal' | 'slow'
+
+export interface ResponseTier {
+  /** Multiplier on GAIN_SMOOTH_TC / GAIN_ATTACK_TC; rise rate divides by it. */
+  scale: number
+  /** Balance-decision throttle period (epoch ms) in the SW. */
+  throttleMs: number
+}
+
+export const RESPONSE_TIERS: Record<ResponseSpeed, ResponseTier> = {
+  fast: { scale: 0.5, throttleMs: 50 },
+  normal: { scale: 1, throttleMs: 100 },
+  slow: { scale: 2, throttleMs: 200 },
+}
+
+/** Type guard for a stored/wire reaction-speed value. */
+export function isResponseSpeed(raw: unknown): raw is ResponseSpeed {
+  return raw === 'fast' || raw === 'normal' || raw === 'slow'
+}
+
+/** Coerce an unknown stored value into a valid tier (default 'normal'). */
+export function normalizeResponseSpeed(raw: unknown): ResponseSpeed {
+  return isResponseSpeed(raw) ? raw : 'normal'
+}
 
 // ---------------------------------------------------------------------------
 // Auto-balance tuning (re-exported from balance.ts for single import site)
@@ -153,51 +213,33 @@ export const DEFAULT_LIMITER_SETTINGS = {
 export const DEFAULT_CEILING_DBTP = -1
 
 /**
- * A named loudness target + ceiling bundle. Selecting a preset sets the
- * target LUFS (and optionally the ceiling) in one tap, so non-expert users get
- * a correct, standards-aligned configuration without touching the slider.
+ * The factory presets (2.1): named loudness scenarios, target LUFS only (the
+ * processing caps and ceiling are global Pro settings). Each target is a
+ * published industry value, not a guess — see `sourceKey` for the citation.
+ * The first entry matches the factory default settings and is the default
+ * active preset on fresh installs.
  *
- * Every value here traces to a real, citable delivery standard — not a guess.
- * The `sourceKey` carries a human-readable citation shown via the preset's "?"
- * so users can verify the basis themselves (see the i18n `preset.sources.*`).
+ * These seed the user's preset list on first run and can be renamed, edited or
+ * deleted there; "restore factory presets" re-adds missing ones without
+ * touching user-modified entries. The 1.x/2.0 "Podcast" preset (−16, Apple
+ * Podcasts/AES) was dropped in 2.1 to keep the factory row minimal — two
+ * anchors (loudest common target / broadcast standard) plus the user's own
+ * "+"; a "Loud" preset was considered and dropped for the same reason: no
+ * major platform targets louder than −14, and a "make it louder" button would
+ * work against this extension's purpose (normalise, not join the war).
  */
-export interface LoudnessPreset {
-  id: string
-  /** Target LUFS the balancer converges every tab toward. */
-  targetLufs: number
-  /** Display name key (i18n). */
-  labelKey: string
-  /** i18n key for the citation explaining WHERE this LUFS value comes from. */
-  sourceKey: string
-}
-
-/**
- * The three built-in presets. Each target is a published industry value, not a
- * guess — see `sourceKey` for the citation. The first entry is the factory
- * default (matches {@link DEFAULT_TARGET_LUFS}).
- *
- * A "Loud" preset was considered and dropped: no major platform targets louder
- * than −14 for music, and a "make it louder" button would work against this
- * extension's purpose (which is to *normalise* loudness, not join the war).
- */
-export const LOUDNESS_PRESETS: ReadonlyArray<LoudnessPreset> = [
+export const FACTORY_PRESETS: ReadonlyArray<UserPreset> = [
   {
     id: 'streaming',
-    targetLufs: -14,
     labelKey: 'preset.streaming',
     sourceKey: 'preset.sources.streaming',
-  },
-  {
-    id: 'podcast',
-    targetLufs: -16,
-    labelKey: 'preset.podcast',
-    sourceKey: 'preset.sources.podcast',
+    targetLufs: -14,
   },
   {
     id: 'broadcast',
-    targetLufs: -23,
     labelKey: 'preset.broadcast',
     sourceKey: 'preset.sources.broadcast',
+    targetLufs: -23,
   },
 ]
 

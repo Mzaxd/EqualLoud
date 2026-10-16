@@ -152,7 +152,21 @@
   },
   "pro": {
     "label": "Pro",
-    "toggle": "Toggle Pro mode"
+    "toggle": "Toggle Pro mode",
+    "controlsTitle": "Pro adjustments",
+    "maxBoost": "Max boost",
+    "maxCut": "Max cut",
+    "ceiling": "True-Peak ceiling",
+    "maxBoostTip": "How far quiet content may be boosted toward the target. Lower values keep quiet sources closer to their natural level.",
+    "maxCutTip": "How far loud content may be pulled down toward the target. Lower values keep loud sources closer to their natural level.",
+    "ceilingTip": "The highest true-peak level the output may reach — anything above is limited back down to prevent clipping. Higher: less limiting, punch and dynamics preserved, but a thinner safety margin (0 risks distortion). Lower: the limiter kicks in sooner and flattens the punch — it won't sound quieter. The default -1 matches the EBU R128 delivery spec.",
+    "strength": "Normalisation strength",
+    "strengthTip": "How much of each needed correction to apply. 100% = full equalisation; lower is gentler but content never fully reaches the target. The boost/cut caps still apply.",
+    "response": "Reaction speed",
+    "responseTip": "How quickly applied gains follow the measurements: fast reacts sooner but transitions more abruptly; slow is smoother and less noticeable. Normal is the factory-tuned feel.",
+    "responseFast": "Fast",
+    "responseNormal": "Normal",
+    "responseSlow": "Slow"
   },
   "analysis": {
     "truePeak": "True Peak",
@@ -162,12 +176,25 @@
   "preset": {
     "group": "Loudness presets",
     "streaming": "Streaming",
-    "podcast": "Podcast",
     "broadcast": "Broadcast",
     "sources": {
       "streaming": "−14 LUFS: Spotify, YouTube, TIDAL normalisation target.",
-      "podcast": "−16 LUFS: Apple Podcasts / AES podcast standard.",
       "broadcast": "−23 LUFS: EBU R128 broadcast standard."
     }
+  },
+  "presetEditor": {
+    "title": "Preset management",
+    "namePlaceholder": "Preset name",
+    "apply": "Apply",
+    "edit": "Edit preset",
+    "delete": "Delete",
+    "confirmDelete": "Delete?",
+    "restore": "Restore factory presets",
+    "active": "In use",
+    "empty": "No presets yet — add one with ＋ in the popup.",
+    "addPreset": "Add preset",
+    "defaultName": "Preset {n}",
+    "notePlaceholder": "Note (shown in the ? bubble)",
+    "noteEmpty": "No note yet — use the gear to add one."
   }
 }

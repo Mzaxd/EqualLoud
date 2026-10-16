@@ -5,13 +5,27 @@ import type { Plugin } from 'vite'
 
 type LocaleObject = Record<string, unknown>
 
-function flattenMessages(obj: LocaleObject, parentKey = ''): Record<string, string> {
+/**
+ * Chrome's i18n message names allow only [A-Za-z0-9_]. Anything else (e.g. a
+ * hyphenated vue-i18n key like `response-fast`) makes Chrome REFUSE TO LOAD
+ * the entire extension — silently, at install time, with every unit test
+ * still green. Reject such keys at build time instead.
+ */
+const CHROME_I18N_KEY = /^[A-Za-z0-9_]+$/
+
+export function flattenMessages(obj: LocaleObject, parentKey = ''): Record<string, string> {
   const result: Record<string, string> = {}
   for (const [key, value] of Object.entries(obj)) {
     const fullKey = parentKey ? `${parentKey}_${key}` : key
     if (value && typeof value === 'object') {
       Object.assign(result, flattenMessages(value as LocaleObject, fullKey))
     } else {
+      if (!CHROME_I18N_KEY.test(fullKey)) {
+        throw new Error(
+          `i18n key "${fullKey}" contains characters Chrome's i18n rejects ` +
+            `(allowed: letters, digits, underscore). Rename the vue-i18n key.`,
+        )
+      }
       result[fullKey] = String(value ?? '')
     }
   }
@@ -52,8 +66,10 @@ export default function i18nLocalesPlugin(): Plugin {
         mkdirSync(dirname(targetFile), { recursive: true })
         writeFileSync(targetFile, JSON.stringify(chromeMessages, null, 2), 'utf-8')
       }
-    } catch {
-      // swallow to avoid dev-time noise; build will surface errors
+    } catch (err) {
+      // Surface dev-time problems (e.g. an i18n key Chrome would reject) —
+      // the production build fails loudly on the same check.
+      console.warn(`[i18n-locales] ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 

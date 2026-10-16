@@ -21,7 +21,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   meter and knob are retargeted to the practical axis; existing stored
   targets migrate automatically.
 
+### Added
+- **Adjustable boost/cut caps (Pro panel).** New "max boost" (0…+24 dB) and
+  "max cut" (0…−60 dB) sliders inside the existing Pro panel (and on the
+  options page) bound how far the balancer may push quiet content up or pull
+  loud content down toward the target (#6). Caps are global — set once, they
+  apply to every preset. Defaults keep full convergence with the +24 dB
+  ceiling, so upgrading changes nothing audibly; changes force an immediate
+  rebalance.
+- **Normalisation strength.** A Pro-panel slider (10–100%) sets how much of
+  each needed correction is applied — 100% keeps full equalisation; lower
+  values soften every adjustment proportionally (content approaches, but
+  never fully reaches, the target). The boost/cut caps still bound the
+  softened corrections.
+- **Reaction speed tiers.** Fast / Normal / Slow (Pro panel) rescale how
+  quickly applied gains follow the measurements — the smoothing time
+  constants, the upward slew rate, and the balance-decision cadence. Normal
+  is the factory-tuned feel; switching re-times every attached tab
+  immediately.
+- **True-Peak ceiling exposed.** The output-protection ceiling (−1 dBTP per
+  EBU R128 by default, −10…0 adjustable) is now a slider in the Pro panel /
+  options page — previously hardcoded and hidden. The Pro panel's clipping
+  indicator follows the configured ceiling instead of a fixed −1.
+- **User-defined presets (popup-first).** Presets are now user-owned named
+  loudness scenarios (storage schema v2): the popup row gains a per-preset
+  gear (rename + note + two-step delete, auto-saved) and a trailing "＋" that
+  creates a new preset from the current target and activates it. Every block
+  shows a top-left "?" bubble with the preset's note — the user's text wins,
+  factory presets fall back to their standards citation. The applied
+  preset stays highlighted and owns the main slider — dragging the target
+  writes back into the active preset and the row follows live. Factory
+  presets are Streaming (−14) and Broadcast (−23); the Podcast preset was
+  dropped, and "restore factory presets" (options page) re-adds missing
+  factory entries without touching user edits. Upgraders land on the preset
+  their current target matches, or a neutral "custom" state.
+
 ### Fixed
+- **Build guard for Chrome i18n key names.** The `_locales` flattener now
+  fails the build when a vue-i18n key contains characters Chrome's i18n
+  rejects (anything outside letters/digits/underscore). A hyphenated key
+  (`pro.response-fast`) during 2.1 development produced a dist that Chrome
+  silently refused to load — extension dead on install while every unit test
+  stayed green; the guard plus a pinned spec makes that failure class
+  impossible to ship.
 - **Mono loudness over-read (2.0.1 regression).** The worklet node's `explicit`
   stereo wiring up-mixed single-channel media to identical L/R before
   measurement, so the mono energy guard never fired and mono LUFS read ~+3 dB

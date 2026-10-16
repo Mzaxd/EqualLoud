@@ -249,4 +249,75 @@ describe('useTabsStore', () => {
       expect(port.disconnect).toHaveBeenCalled()
     })
   })
+
+  // --- 2.1: pro settings + presets -----------------------------------------------
+
+  function sentMessages(): { type: string }[] {
+    return (
+      chrome.runtime.sendMessage as ReturnType<typeof vi.fn>
+    ).mock.calls.map((c) => c[0] as { type: string })
+  }
+
+  describe('pro settings and presets (2.1)', () => {
+    it('defaults the boost/cut caps to factory values', () => {
+      const store = useTabsStore()
+      expect(store.maxBoostDb).toBe(24)
+      expect(store.maxCutDb).toBe(60)
+      expect(store.presets.map((p) => p.id)).toEqual(['streaming', 'broadcast'])
+    })
+
+    it('setProSettings sends SET_PRO_SETTINGS and applies the response', async () => {
+      mockChromeRuntime({
+        settings: { enabled: true, targetLufs: -14, activePresetId: null, maxBoostDb: 6, maxCutDb: 60 },
+        limiter: { enabled: true, thresholdDb: -1, kneeDb: 0, ratio: 20, attackMs: 1, releaseMs: 100 },
+      })
+      const store = useTabsStore()
+      await store.setProSettings({ maxBoostDb: 6 })
+      expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+        type: 'SET_PRO_SETTINGS',
+        maxBoostDb: 6,
+      })
+      expect(store.maxBoostDb).toBe(6)
+    })
+
+    it('savePresets sends the full list and applies the sanitized response', async () => {
+      mockChromeRuntime({
+        presets: [{ id: 'x', targetLufs: -9 }],
+      })
+      const store = useTabsStore()
+      await store.savePresets([{ id: 'x', targetLufs: -9 }])
+      expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+        type: 'SET_PRESETS',
+        presets: [{ id: 'x', targetLufs: -9 }],
+      })
+      expect(store.presets).toHaveLength(1)
+    })
+
+    it('applyPreset sends one atomic APPLY_PRESET and applies the settings response', async () => {
+      mockChromeRuntime({
+        settings: { enabled: true, targetLufs: -23, activePresetId: 'broadcast', maxBoostDb: 24, maxCutDb: 60 },
+        limiter: { enabled: true, thresholdDb: -1, kneeDb: 0, ratio: 20, attackMs: 1, releaseMs: 100 },
+      })
+      const store = useTabsStore()
+      await store.applyPreset('broadcast')
+      expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+        type: 'APPLY_PRESET',
+        id: 'broadcast',
+      })
+      expect(store.settings.activePresetId).toBe('broadcast')
+      expect(store.targetLufs).toBe(-23)
+    })
+
+    it('fetchState applies presets from the GET_STATE response', async () => {
+      mockChromeRuntime({
+        tabs: [],
+        settings: { enabled: true, targetLufs: -14, activePresetId: 'streaming', maxBoostDb: 24, maxCutDb: 60 },
+        limiter: { enabled: true, thresholdDb: -1, kneeDb: 0, ratio: 20, attackMs: 1, releaseMs: 100 },
+        presets: [{ id: 'only', name: 'Only', targetLufs: -18 }],
+      })
+      const store = useTabsStore()
+      await store.fetchState()
+      expect(store.presets.map((p) => p.id)).toEqual(['only'])
+    })
+  })
 })

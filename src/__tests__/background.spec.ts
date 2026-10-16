@@ -412,4 +412,216 @@ describe('background service worker (EqualLoud coordinator)', () => {
     const lastPush = sent()[sent().length - 1] as unknown as { tabs: TabState[] }
     expect(lastPush.tabs.find((t) => t.tabId === 12)?.shortTerm).toBe(-18)
   })
+
+  // --- Pro settings (2.1): user boost/cut caps reach the decision -------------
+
+  it('caps a boost at the user max-boost setting and rebalances immediately', async () => {
+    seedTab({ tabId: 20, shortTerm: -50, blockCount: 50, maxGainDb: 24 })
+
+    await background.handleMessage({ type: 'SET_PRO_SETTINGS', maxBoostDb: 6 })
+
+    // raw = -14 - (-50) = +36; user cap 6 wins over both the tab bound and raw.
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      20,
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 20, gainDb: 6 }),
+    )
+  })
+
+  it('caps an attenuation at the user max-cut setting', async () => {
+    seedTab({ tabId: 21, shortTerm: 0, blockCount: 50, maxGainDb: 24 })
+
+    await background.handleMessage({ type: 'SET_PRO_SETTINGS', maxCutDb: 6 })
+
+    // raw = -14 - 0 = -14 dB cut; user cut cap 6 limits it to -6.
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      21,
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 21, gainDb: -6 }),
+    )
+  })
+
+  it('clamps out-of-range pro settings before persisting', async () => {
+    const resp = (await background.handleMessage({
+      type: 'SET_PRO_SETTINGS',
+      maxBoostDb: 99,
+      maxCutDb: -5,
+    })) as { settings: { maxBoostDb: number; maxCutDb: number } }
+    expect(resp.settings.maxBoostDb).toBe(24)
+    expect(resp.settings.maxCutDb).toBe(0)
+    expect(chrome.storage.local.set).toHaveBeenCalledWith(
+      expect.objectContaining({
+        settings: expect.objectContaining({ maxBoostDb: 24, maxCutDb: 0 }),
+      }),
+    )
+  })
+
+  it('softens corrections with the strength percentage', async () => {
+    seedTab({ tabId: 22, shortTerm: -30, blockCount: 50, maxGainDb: 24 })
+
+    await background.handleMessage({ type: 'SET_PRO_SETTINGS', strengthPct: 50 })
+
+    // raw = -14 - (-30) = +16 → 50% = +8.
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      22,
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 22, gainDb: 8 }),
+    )
+  })
+
+  it('broadcasts SET_CONFIG with the tier scale when reaction speed changes', async () => {
+    seedTab({ tabId: 23, shortTerm: -14, blockCount: 50, maxGainDb: 24 })
+    ;(chrome.tabs.sendMessage as ReturnType<typeof vi.fn>).mockClear()
+
+    const resp = (await background.handleMessage({
+      type: 'SET_PRO_SETTINGS',
+      responseSpeed: 'slow',
+    })) as { settings: { responseSpeed: string } }
+    expect(resp.settings.responseSpeed).toBe('slow')
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      23,
+      expect.objectContaining({ type: 'SET_CONFIG', responseScale: 2 }),
+    )
+  })
+
+  it('coerces an invalid reaction-speed value to normal (wire not trusted)', async () => {
+    const resp = (await background.handleMessage({
+      type: 'SET_PRO_SETTINGS',
+      responseSpeed: 'warp' as unknown as 'fast',
+    })) as { settings: { responseSpeed: string } }
+    expect(resp.settings.responseSpeed).toBe('normal')
+  })
+
+  // --- presets (2.1) -------------------------------------------------------------
+
+  it('GET_STATE seeds the factory presets and current defaults', async () => {
+    const state = (await background.handleMessage({ type: 'GET_STATE' })) as {
+      presets: { id: string }[]
+      settings: { activePresetId: string | null; maxBoostDb: number; maxCutDb: number }
+    }
+    expect(state.presets.map((p) => p.id)).toEqual(['streaming', 'broadcast'])
+    expect(state.settings.activePresetId).toBe('streaming')
+    expect(state.settings.maxBoostDb).toBe(24)
+    expect(state.settings.maxCutDb).toBe(60)
+  })
+
+  it('sanitizes and persists a full-replace SET_PRESETS list', async () => {
+    // Deliberately corrupt input: out-of-range value, unknown fields (the
+    // never-shipped per-preset caps) and a null entry. The protocol type is
+    // UserPreset[], so the garbage needs a cast to reach the SW's sanitizer.
+    const garbage = [
+      { id: 'mine', name: 'Evening', targetLufs: -20, maxBoostDb: 6 },
+      { id: 'streaming', targetLufs: 999 }, // corrupt value → clamped to range
+      null, // dropped
+    ] as unknown as import('@/messages/protocol').UserPreset[]
+    const resp = (await background.handleMessage({
+      type: 'SET_PRESETS',
+      presets: garbage,
+    })) as { presets: { id: string; targetLufs: number; maxBoostDb?: number }[] }
+    expect(resp.presets.map((p) => p.id)).toEqual(['mine', 'streaming'])
+    expect(resp.presets[1]!.targetLufs).toBe(0)
+    // Unknown per-preset cap fields were stripped, not stored.
+    expect(resp.presets[0]!.maxBoostDb).toBeUndefined()
+    expect(chrome.storage.local.set).toHaveBeenCalledWith(
+      expect.objectContaining({ presets: expect.any(Array) }),
+    )
+  })
+
+  it('APPLY_PRESET adopts the preset target and marks it active', async () => {
+    seedTab({ tabId: 30, shortTerm: -14, blockCount: 50, maxGainDb: 24 })
+
+    const resp = (await background.handleMessage({ type: 'APPLY_PRESET', id: 'broadcast' })) as {
+      settings: { targetLufs: number; activePresetId: string | null }
+    }
+    expect(resp.settings.targetLufs).toBe(-23)
+    expect(resp.settings.activePresetId).toBe('broadcast')
+    // Forced rebalance with the new target: -23 - (-14) = -9 dB.
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      30,
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 30, gainDb: -9 }),
+    )
+  })
+
+  it('APPLY_PRESET with an unknown id is a no-op that still answers settings', async () => {
+    const resp = (await background.handleMessage({ type: 'APPLY_PRESET', id: 'ghost' })) as {
+      settings: { targetLufs: number; activePresetId: string | null }
+    }
+    expect(resp.settings.targetLufs).toBe(-14)
+    expect(resp.settings.activePresetId).toBe('streaming')
+  })
+
+  it('SET_TARGET_LUFS writes the new target back into the active preset', async () => {
+    await background.handleMessage({ type: 'SET_TARGET_LUFS', targetLufs: -30 })
+    const state = (await background.handleMessage({ type: 'GET_STATE' })) as {
+      presets: { id: string; targetLufs: number }[]
+    }
+    // Default active preset is 'streaming' — the drag rewrote its scenario.
+    expect(state.presets.find((p) => p.id === 'streaming')?.targetLufs).toBe(-30)
+  })
+
+  it('SET_PRESETS deleting the active preset deselects without touching the target', async () => {
+    await background.handleMessage({
+      type: 'SET_PRESETS',
+      presets: [{ id: 'only', name: 'Only', targetLufs: -18 }],
+    })
+    const state = (await background.handleMessage({ type: 'GET_STATE' })) as {
+      settings: { targetLufs: number; activePresetId: string | null }
+    }
+    expect(state.settings.activePresetId).toBeNull()
+    // The user keeps hearing what they configured — target survives.
+    expect(state.settings.targetLufs).toBe(-14)
+  })
+
+  it('SET_PRESETS retuning the active preset follows it live', async () => {
+    seedTab({ tabId: 31, shortTerm: -14, blockCount: 50, maxGainDb: 24 })
+
+    await background.handleMessage({
+      type: 'SET_PRESETS',
+      presets: [
+        { id: 'streaming', labelKey: 'preset.streaming', targetLufs: -20 },
+        { id: 'broadcast', labelKey: 'preset.broadcast', targetLufs: -23 },
+      ],
+    })
+    // Editing the ACTIVE preset's target (rename panel path) is heard now:
+    // -20 - (-14) = -6 dB.
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      31,
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 31, gainDb: -6 }),
+    )
+    const state = (await background.handleMessage({ type: 'GET_STATE' })) as {
+      settings: { targetLufs: number; activePresetId: string | null }
+    }
+    expect(state.settings.targetLufs).toBe(-20)
+    expect(state.settings.activePresetId).toBe('streaming')
+  })
+
+  it('restores a stored preset list and pro caps when the worker wakes', async () => {
+    // What persistSettings/persistPresets actually write: version-tagged v2
+    // storage. A wake must return exactly this, not a factory re-seed.
+    chrome.storage.local.get.mockResolvedValue({
+      __v: 2,
+      settings: {
+        enabled: true,
+        targetLufs: -18,
+        activePresetId: 'only-mine',
+        maxBoostDb: 12,
+        maxCutDb: 30,
+      },
+      presets: [
+        // Carries the never-shipped cap fields (local dev builds) — sanitized
+        // away on load without touching the target.
+        { id: 'only-mine', name: 'Solo', targetLufs: -18, maxBoostDb: 12 },
+      ],
+    })
+    background.resetState()
+    await vi.runOnlyPendingTimersAsync()
+
+    const state = (await background.handleMessage({ type: 'GET_STATE' })) as {
+      presets: { id: string; maxBoostDb?: number }[]
+      settings: { activePresetId: string | null; maxBoostDb: number; maxCutDb: number }
+    }
+    expect(state.presets.map((p) => p.id)).toEqual(['only-mine'])
+    // The stale cap field was stripped by the sanitize-on-load pass.
+    expect(state.presets[0]!.maxBoostDb).toBeUndefined()
+    expect(state.settings.activePresetId).toBe('only-mine')
+    expect(state.settings.maxBoostDb).toBe(12)
+    expect(state.settings.maxCutDb).toBe(30)
+  })
 })

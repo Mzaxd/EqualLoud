@@ -51,6 +51,66 @@ export interface LimiterSettings {
 export interface Settings {
   enabled: boolean
   targetLufs: number
+  /**
+   * The preset the user last applied, or null ("custom" — no preset owns the
+   * current target). The main slider's drag writes back into this preset's
+   * `targetLufs`, so the active preset IS the live configuration's scenario
+   * axis. Processing caps (maxBoostDb/maxCutDb) and the limiter ceiling are
+   * global settings and deliberately NOT per-preset.
+   */
+  activePresetId: string | null
+  /**
+   * User-set positive-gain ceiling (Pro panel, 2.1). Caps how far quiet content
+   * may be boosted toward the target; factory default 24 keeps pre-2.1
+   * behaviour. Effective per-tab ceiling = min(this, TabState.maxGainDb).
+   */
+  maxBoostDb: number
+  /**
+   * User-set attenuation ceiling as a positive magnitude (Pro panel, 2.1) —
+   * "how far loud content may be pulled down". Applied as `-maxCutDb` to the
+   * balance decision's minGainDb floor. Factory default 60 = effectively
+   * unbounded (pre-2.1 behaviour).
+   */
+  maxCutDb: number
+  /**
+   * Reaction-speed tier (Pro panel, 2.1): scales the gain-smoothing time
+   * constants and the balance-decision period. 'normal' equals the tuned
+   * pre-2.1 constants. See RESPONSE_TIERS in @/audio/config.
+   */
+  responseSpeed: import('@/audio/config').ResponseSpeed
+  /**
+   * Normalisation strength as a percentage (Pro panel, 2.1): the fraction of
+   * each needed correction actually applied (strengthPct/100 into
+   * BalanceParams.strength). Range [10, 100]; factory default 100 = full
+   * convergence (pre-2.1 behaviour).
+   */
+  strengthPct: number
+}
+
+/**
+ * A named loudness scenario (2.1): just a target LUFS. Stored as a user-owned
+ * list in `chrome.storage.local` (seeded with the factory presets on first
+ * run). The boost/cut caps and the True-Peak ceiling are global Pro settings,
+ * not part of a preset — "how loud is this scenario" varies per preset, "how
+ * aggressive is the processing / is my hardware protected" does not.
+ */
+export interface UserPreset {
+  /** Stable identity. Factory presets use fixed slugs; user ones get UUIDs. */
+  id: string
+  /** i18n key for the factory display name. Absent once the user renames. */
+  labelKey?: string
+  /** User-defined display name; takes precedence over {@link labelKey}. */
+  name?: string
+  /** i18n key for the citation shown in the preset's InfoTip (factory only). */
+  sourceKey?: string
+  /**
+   * User-written note shown in the block's top-left "?" bubble. Takes
+   * precedence over the factory {@link sourceKey} citation when set, so a
+   * renamed/retuned factory preset can carry the user's own rationale.
+   */
+  note?: string
+  /** Target LUFS in [-60, 0]. */
+  targetLufs: number
 }
 
 export interface TabState {
@@ -178,6 +238,13 @@ export interface SetConfigMessage {
   type: 'SET_CONFIG'
   target: number
   enabled: boolean
+  /**
+   * Gain-smoothing time-scale factor (2.1 reaction speed; 1 = normal). The
+   * content script multiplies its smoothing time constants by this and
+   * divides its upward slew rate — sent pre-computed so the content script
+   * never needs the tier table.
+   */
+  responseScale: number
 }
 
 export interface SetLimiterMessage {
@@ -203,6 +270,7 @@ export interface GetStateResponse {
   tabs: TabState[]
   settings: Settings
   limiter: LimiterSettings
+  presets: UserPreset[]
 }
 
 export interface SetTargetLufsRequest {
@@ -221,6 +289,21 @@ export interface SetLimiterRequest {
   type: 'SET_LIMITER_SETTINGS'
   settings: Partial<LimiterSettings>
 }
+export interface SetProSettingsRequest {
+  type: 'SET_PRO_SETTINGS'
+  maxBoostDb?: number
+  maxCutDb?: number
+  responseSpeed?: import('@/audio/config').ResponseSpeed
+  strengthPct?: number
+}
+export interface ApplyPresetRequest {
+  type: 'APPLY_PRESET'
+  id: string
+}
+export interface SetPresetsRequest {
+  type: 'SET_PRESETS'
+  presets: UserPreset[]
+}
 export interface SettingsResponse {
   settings: Settings
 }
@@ -229,6 +312,9 @@ export interface TabsResponse {
 }
 export interface LimiterResponse {
   limiter: LimiterSettings
+}
+export interface PresetsResponse {
+  presets: UserPreset[]
 }
 
 export interface GetLogsRequest {
@@ -250,6 +336,9 @@ export type PopupToSwRequest =
   | SetEnabledRequest
   | ToggleBalanceRequest
   | SetLimiterRequest
+  | SetProSettingsRequest
+  | ApplyPresetRequest
+  | SetPresetsRequest
   | GetLogsRequest
   | ClearLogsRequest
 
@@ -269,6 +358,7 @@ export interface StatePushMessage {
   tabs: TabState[]
   settings: Settings
   limiter: LimiterSettings
+  presets: UserPreset[]
 }
 
 /** Name of the popup ↔ SW long-lived Port (see background.ts onConnect). */

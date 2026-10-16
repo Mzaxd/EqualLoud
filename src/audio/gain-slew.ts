@@ -28,12 +28,21 @@ const DEFAULT_MAX_STEP_MS = 500
 export class GainSlew {
   private currentDb = 0
   private lastMs: number | null = null
-  private readonly maxRiseDbPerSec: number
+  private maxRiseDbPerSec: number
   private readonly maxStepMs: number
 
   constructor(opts: GainSlewOptions) {
     this.maxRiseDbPerSec = opts.maxRiseDbPerSec
     this.maxStepMs = opts.maxStepMs ?? DEFAULT_MAX_STEP_MS
+  }
+
+  /**
+   * Adjust the rise cap at runtime (the reaction-speed Pro setting rescales
+   * it). The already-accumulated level is kept; only future rises speed up or
+   * slow down. Falls were never limited and stay unlimited.
+   */
+  setMaxRiseDbPerSec(rate: number): void {
+    if (Number.isFinite(rate) && rate > 0) this.maxRiseDbPerSec = rate
   }
 
   /** Consume one decision at time `nowMs`; returns the level to actually apply. */

@@ -6,6 +6,7 @@ import AutoBalance from '@/components/AutoBalance.vue'
 import Diagnostics from '@/components/Diagnostics.vue'
 import LoudnessAnalysis from '@/components/LoudnessAnalysis.vue'
 import PowerToggle from '@/components/PowerToggle.vue'
+import ProControls from '@/components/ProControls.vue'
 import Presets from '@/components/Presets.vue'
 import TabList from '@/components/TabList.vue'
 import UpdateNotice from '@/components/UpdateNotice.vue'
@@ -125,13 +126,14 @@ onUnmounted(() => {
       </div>
       <TabList :professional="professionalMode" />
 
-      <!-- Pro panel: loudness analysis (true-peak / integrated / LRA).
-           Default collapsed; "专业" in the footer toggles it. Protection runs
-           silently at −1 dBTP in the background — not shown, not adjustable. -->
+      <!-- Pro panel: loudness analysis (true-peak / integrated / LRA) + the
+           2.1 adjustment sliders (max boost / max cut / True-Peak ceiling).
+           Default collapsed; "专业" in the footer toggles it. -->
       <div class="settings" :class="{ open: professionalMode }">
         <div class="settings-inner">
           <div class="panel-pad">
             <LoudnessAnalysis />
+            <ProControls />
           </div>
         </div>
       </div>

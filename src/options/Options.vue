@@ -4,16 +4,18 @@ import { useI18n } from 'vue-i18n'
 
 import { MAX_TARGET_LUFS, MIN_TARGET_LUFS } from '@/audio/config'
 import { useDebouncedCallback } from '@/composables/useDebouncedRef'
+import PresetManager from '@/options/PresetManager.vue'
+import ProControls from '@/components/ProControls.vue'
 import { useSettingsStore } from '@/stores/settings'
 import { useTabsStore } from '@/stores/tabs'
 
 /**
  * Standalone settings page — the CWS "Extension options" entry point.
  *
- * Layout: target-loudness slider, the full limiter panel (reused verbatim
- * from the popup), a locale picker, and a "reload all audio tabs" convenience
- * button. The popup and this page share the same SW message contract, so a
- * change here propagates instantly to every playing tab.
+ * Layout: target-loudness slider, the Pro adjustments (boost/cut/ceiling),
+ * preset management (2.1), a locale picker, and a "reload all audio tabs"
+ * convenience button. The popup and this page share the same SW message
+ * contract, so a change here propagates instantly to every playing tab.
  *
  * Reuses the暖夜灯 tokens; lays out vertically because a full tab has room
  * the 348 px popup does not.
@@ -132,6 +134,18 @@ onUnmounted(() => {
             @pointercancel="handleThumbRelease"
           />
         </div>
+      </section>
+
+      <!-- Pro adjustments (same sliders as the popup's Pro panel) -->
+      <section class="card">
+        <h2 class="card-title">{{ t('pro.controlsTitle') }}</h2>
+        <ProControls />
+      </section>
+
+      <!-- Preset management (create / edit / delete / restore) -->
+      <section class="card">
+        <h2 class="card-title">{{ t('presetEditor.title') }}</h2>
+        <PresetManager />
       </section>
 
       <!-- Locale -->

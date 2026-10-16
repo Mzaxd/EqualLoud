@@ -14,15 +14,26 @@
  * document, no tabCapture.
  */
 
-import { computeBalanceGains, shouldThrottleBalance, type BalanceableTab } from '@/audio/balance'
+import {
+  computeBalanceGains,
+  DEFAULT_BALANCE_PARAMS,
+  shouldThrottleBalance,
+  type BalanceableTab,
+} from '@/audio/balance'
 import {
   ALARM_SCAN_PERIOD_MIN,
   DEFAULT_LIMITER_SETTINGS,
   DEFAULT_MAX_GAIN_DB,
   DEFAULT_MIN_GAIN_DB,
   DEFAULT_TARGET_LUFS,
+  FACTORY_PRESETS,
   MAX_TARGET_LUFS,
   MIN_TARGET_LUFS,
+  normalizeResponseSpeed,
+  PRO_MAX_CUT_DB,
+  RESPONSE_TIERS,
+  STRENGTH_MAX_PCT,
+  STRENGTH_MIN_PCT,
 } from '@/audio/config'
 import {
   isNotification,
@@ -31,8 +42,10 @@ import {
   type LimiterSettings,
   type Settings,
   type TabState,
+  type UserPreset,
 } from '@/messages/protocol'
 import { CURRENT_SCHEMA_VERSION, hydratePayload } from '@/storage/migrate'
+import { sanitizePresets } from '@/storage/presets'
 import { clearLogs, createLogger, getRecentLogs, loadLogs } from '@/utils/logger'
 
 const log = createLogger('sw')
@@ -46,9 +59,24 @@ const tabs = new Map<number, TabState>()
 let settings: Settings = {
   enabled: true,
   targetLufs: DEFAULT_TARGET_LUFS,
+  // First factory preset is active by default: fresh installs sit on -14 with
+  // "Streaming" selected, so the main slider's write-back has an owner from
+  // the very first drag. Upgraders get this derived by the v2→v3 migration.
+  activePresetId: FACTORY_PRESETS[0]?.id ?? null,
+  // Pro caps (2.1): factory values equal pre-2.1 behaviour — full convergence
+  // with the generous boost ceiling — so upgrading changes nothing audibly.
+  maxBoostDb: DEFAULT_MAX_GAIN_DB,
+  maxCutDb: PRO_MAX_CUT_DB,
+  // Reaction speed + strength (2.1): 'normal' / 100% = the tuned pre-2.1
+  // constants and full correction.
+  responseSpeed: 'normal',
+  strengthPct: 100,
 }
 
 let limiter: LimiterSettings = { ...DEFAULT_LIMITER_SETTINGS }
+
+/** The user-owned preset list (seeded with the factory presets on load). */
+let presets: UserPreset[] = FACTORY_PRESETS.map((p) => ({ ...p }))
 
 /** Epoch ms of the last balance run; throttle per BALANCE_THROTTLE_MS. */
 let lastBalanceMs = 0
@@ -74,6 +102,7 @@ function pushStateToPopups(): void {
     tabs: Array.from(tabs.values()),
     settings,
     limiter,
+    presets,
   }
   for (const port of popupPorts) {
     try {
@@ -115,17 +144,19 @@ let logsLoaded: Promise<void> = loadLogs()
  * the old per-field type validation + ratio clamp now live.
  */
 async function loadSettings(): Promise<void> {
-  const result = await chrome.storage.local.get(['settings', 'limiter', '__v'])
+  const result = await chrome.storage.local.get(['settings', 'limiter', 'presets', '__v'])
   const hydrated = hydratePayload(
     {
       __v: result.__v as number | undefined,
       settings: result.settings as Partial<Settings> | undefined,
       limiter: result.limiter as Partial<LimiterSettings> | undefined,
+      presets: result.presets as unknown,
     },
     settings,
   )
   settings = hydrated.settings
   limiter = hydrated.limiter
+  presets = hydrated.presets
   // Persist the (possibly newly-migrated) version tag so subsequent loads skip
   // the migration chain. Cheap write; only fires once per SW cold start.
   if (hydrated.__v !== (result.__v as number | undefined)) {
@@ -139,6 +170,10 @@ async function persistSettings(): Promise<void> {
 
 async function persistLimiter(): Promise<void> {
   await chrome.storage.local.set({ limiter, __v: CURRENT_SCHEMA_VERSION })
+}
+
+async function persistPresets(): Promise<void> {
+  await chrome.storage.local.set({ presets, __v: CURRENT_SCHEMA_VERSION })
 }
 
 // ---------------------------------------------------------------------------
@@ -218,11 +253,20 @@ async function balanceOnce(): Promise<void> {
       isCapturing: t.isCapturing,
       shortTerm: t.shortTerm,
       blockCount: t.blockCount,
-      maxGainDb: t.maxGainDb,
+      // Per-tab ceiling (hard bound since 1.0) further capped by the user's
+      // Pro "max boost" — the tab bound stays as a defence against a corrupt
+      // setting ever unbounding the boost.
+      maxGainDb: Math.min(t.maxGainDb, settings.maxBoostDb),
     })
   }
 
-  const decisions = computeBalanceGains(inputs, settings.targetLufs)
+  const decisions = computeBalanceGains(inputs, settings.targetLufs, {
+    ...DEFAULT_BALANCE_PARAMS,
+    // User "max cut" (positive magnitude) becomes the decision floor; the
+    // strength percentage softens every correction before the caps bound it.
+    minGainDb: -settings.maxCutDb,
+    strength: settings.strengthPct / 100,
+  })
   // Append unity-gain decisions for bypassed tabs so they're driven to 0 dB
   // on every pass (self-correcting after SW restart / re-attach).
   for (const tabId of bypassed) {
@@ -254,7 +298,11 @@ async function balanceOnce(): Promise<void> {
  */
 function maybeBalance(force = false): void {
   const now = Date.now()
-  if (!force && shouldThrottleBalance(lastBalanceMs, now)) return
+  // The reaction-speed tier sets the decision period (fast 50 / normal 100 /
+  // slow 200 ms); user-initiated changes still bypass the throttle.
+  if (!force && shouldThrottleBalance(lastBalanceMs, now, RESPONSE_TIERS[settings.responseSpeed].throttleMs)) {
+    return
+  }
   lastBalanceMs = now
   balanceOnce().catch((err) => log.error('balance failed', err))
 }
@@ -283,6 +331,7 @@ async function pushConfigToTab(tabId: number): Promise<void> {
     type: 'SET_CONFIG',
     target: settings.targetLufs,
     enabled: settings.enabled,
+    responseScale: RESPONSE_TIERS[settings.responseSpeed].scale,
   })
   await sendToTab(tabId, { type: 'SET_LIMITER', settings: limiter })
 }
@@ -308,11 +357,21 @@ async function updateBadge(): Promise<void> {
 // ---------------------------------------------------------------------------
 
 function handleGetState() {
-  return { tabs: Array.from(tabs.values()), settings, limiter }
+  return { tabs: Array.from(tabs.values()), settings, limiter, presets }
 }
 
 async function handleSetTargetLufs(targetLufs: number): Promise<{ settings: Settings }> {
   settings.targetLufs = Math.max(MIN_TARGET_LUFS, Math.min(MAX_TARGET_LUFS, targetLufs))
+  // Write-back: the main slider edits the ACTIVE preset's scenario — the
+  // preset row's value follows the drag (STATE_PUSH) and survives restarts.
+  // With no active preset ("custom") the target stays live-only.
+  if (settings.activePresetId !== null) {
+    const i = presets.findIndex((p) => p.id === settings.activePresetId)
+    if (i >= 0 && presets[i]!.targetLufs !== settings.targetLufs) {
+      presets[i] = { ...presets[i]!, targetLufs: settings.targetLufs }
+      await persistPresets()
+    }
+  }
   await persistSettings()
   maybeBalance(true)
   pushStateToPopups()
@@ -363,6 +422,106 @@ async function handleSetLimiter(
   )
   pushStateToPopups()
   return { limiter }
+}
+
+/**
+ * Pro-panel global knobs. Partial like the limiter patch: the popup sends
+ * whichever control moved. Clamped here (the UI also clamps, but the wire is
+ * not trusted — same posture as the target clamp in handleSetTargetLufs).
+ *
+ * responseSpeed changes how gains are *applied*, not what they are: broadcast
+ * SET_CONFIG (with the pre-computed smoothing scale) so content scripts
+ * re-time immediately — no rebalance needed. Everything else changes the
+ * decision itself and forces a rebalance so the new bound is heard now.
+ */
+async function handleSetProSettings(partial: {
+  maxBoostDb?: number
+  maxCutDb?: number
+  responseSpeed?: string
+  strengthPct?: number
+}): Promise<{ settings: Settings }> {
+  let smoothingChanged = false
+  let decisionChanged = false
+
+  if (typeof partial.maxBoostDb === 'number' && Number.isFinite(partial.maxBoostDb)) {
+    const next = Math.round(Math.min(DEFAULT_MAX_GAIN_DB, Math.max(0, partial.maxBoostDb)))
+    if (next !== settings.maxBoostDb) decisionChanged = true
+    settings.maxBoostDb = next
+  }
+  if (typeof partial.maxCutDb === 'number' && Number.isFinite(partial.maxCutDb)) {
+    const next = Math.round(Math.min(PRO_MAX_CUT_DB, Math.max(0, partial.maxCutDb)))
+    if (next !== settings.maxCutDb) decisionChanged = true
+    settings.maxCutDb = next
+  }
+  if (partial.responseSpeed !== undefined) {
+    const next = normalizeResponseSpeed(partial.responseSpeed)
+    if (next !== settings.responseSpeed) smoothingChanged = true
+    settings.responseSpeed = next
+  }
+  if (typeof partial.strengthPct === 'number' && Number.isFinite(partial.strengthPct)) {
+    const next = Math.round(Math.min(STRENGTH_MAX_PCT, Math.max(STRENGTH_MIN_PCT, partial.strengthPct)))
+    if (next !== settings.strengthPct) decisionChanged = true
+    settings.strengthPct = next
+  }
+
+  await persistSettings()
+  if (smoothingChanged) {
+    await Promise.all(
+      Array.from(tabs.values()).map((t) =>
+        sendToTab(t.tabId, {
+          type: 'SET_CONFIG',
+          target: settings.targetLufs,
+          enabled: settings.enabled,
+          responseScale: RESPONSE_TIERS[settings.responseSpeed].scale,
+        }),
+      ),
+    )
+  }
+  if (decisionChanged) maybeBalance(true)
+  pushStateToPopups()
+  return { settings }
+}
+
+/**
+ * Apply a preset by id: adopt its target as the live target and mark it active
+ * (the single write-back owner for future main-slider drags). Caps/ceiling are
+ * global and deliberately untouched.
+ */
+async function handleApplyPreset(id: string): Promise<{ settings: Settings }> {
+  const preset = presets.find((p) => p.id === id)
+  if (preset) {
+    settings.targetLufs = Math.max(-60, Math.min(0, preset.targetLufs))
+    settings.activePresetId = preset.id
+    await persistSettings()
+    maybeBalance(true)
+  }
+  pushStateToPopups()
+  return { settings }
+}
+
+/** Full-replace preset list save (editor + restore-factory both land here). */
+async function handleSetPresets(list: unknown): Promise<{ presets: UserPreset[] }> {
+  presets = sanitizePresets(list)
+  let settingsDirty = false
+  // The active preset was renamed/deleted out of the list → deselect without
+  // touching the live target (the user keeps hearing what they configured).
+  if (settings.activePresetId !== null && !presets.some((p) => p.id === settings.activePresetId)) {
+    settings.activePresetId = null
+    settingsDirty = true
+  } else {
+    // Editing the ACTIVE preset's target in the editor panel is heard
+    // immediately — the live target follows the preset it belongs to.
+    const active = presets.find((p) => p.id === settings.activePresetId)
+    if (active && active.targetLufs !== settings.targetLufs) {
+      settings.targetLufs = Math.max(-60, Math.min(0, active.targetLufs))
+      settingsDirty = true
+      maybeBalance(true)
+    }
+  }
+  if (settingsDirty) await persistSettings()
+  await persistPresets()
+  pushStateToPopups()
+  return { presets }
 }
 
 // ---------------------------------------------------------------------------
@@ -488,6 +647,17 @@ export async function handleMessage(
       return handleToggleBalance(message.tabId)
     case 'SET_LIMITER_SETTINGS':
       return handleSetLimiter(message.settings)
+    case 'SET_PRO_SETTINGS':
+      return handleSetProSettings({
+        maxBoostDb: message.maxBoostDb,
+        maxCutDb: message.maxCutDb,
+        responseSpeed: message.responseSpeed,
+        strengthPct: message.strengthPct,
+      })
+    case 'APPLY_PRESET':
+      return handleApplyPreset(message.id)
+    case 'SET_PRESETS':
+      return handleSetPresets(message.presets)
     case 'GET_LOGS':
       return { entries: getRecentLogs() }
     case 'CLEAR_LOGS':
@@ -690,8 +860,17 @@ void scanTabs().catch((err) => log.error('initial scan failed', err))
 /** Reset all in-memory state to defaults. Used by tests. */
 export function resetState(): void {
   tabs.clear()
-  settings = { enabled: true, targetLufs: DEFAULT_TARGET_LUFS }
+  settings = {
+    enabled: true,
+    targetLufs: DEFAULT_TARGET_LUFS,
+    activePresetId: FACTORY_PRESETS[0]?.id ?? null,
+    maxBoostDb: DEFAULT_MAX_GAIN_DB,
+    maxCutDb: PRO_MAX_CUT_DB,
+    responseSpeed: 'normal',
+    strengthPct: 100,
+  }
   limiter = { ...DEFAULT_LIMITER_SETTINGS }
+  presets = FACTORY_PRESETS.map((p) => ({ ...p }))
   lastBalanceMs = 0
   popupPorts.clear()
   pingFailures.clear()

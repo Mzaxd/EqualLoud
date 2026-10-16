@@ -47,7 +47,8 @@ function fmt(v: number, digits = 1): string {
 }
 
 /**
- * True-peak safety indicator: green when below −1 dBTP (the R128 ceiling),
+ * True-peak safety indicator: green when below the configured True-Peak
+ * ceiling (default −1 dBTP per R128; adjustable in the Pro panel since 2.1),
  * red when at/above it (inter-sample clipping risk). This is the visual the
  * loudness video's "采样峰值会漏失真" point lands on — the user can finally
  * *see* whether their audio is clipping between samples.
@@ -55,7 +56,7 @@ function fmt(v: number, digits = 1): string {
 const tpStatus = computed<{ cls: string; icon: string }>(() => {
   const v = truePeakDb.value
   if (!Number.isFinite(v)) return { cls: 'idle', icon: '·' }
-  if (v >= -1) return { cls: 'warn', icon: '!' }
+  if (v >= tabsStore.limiter.thresholdDb) return { cls: 'warn', icon: '!' }
   return { cls: 'ok', icon: '✓' }
 })
 

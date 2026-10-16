@@ -11,6 +11,32 @@ vi.mock('@/stores/tabs', () => {
       tabs: [],
       isAutoBalancing: true,
       targetLufs: -14,
+      // 2.1: Presets binds active state to settings.activePresetId;
+      // ProControls (rendered inside the collapsed-but-mounted Pro panel)
+      // reads settings/limiter the same way.
+      settings: {
+        enabled: true,
+        targetLufs: -14,
+        activePresetId: 'streaming',
+        maxBoostDb: 24,
+        maxCutDb: 60,
+      },
+      limiter: {
+        enabled: true,
+        thresholdDb: -2,
+        kneeDb: 0,
+        ratio: 20,
+        attackMs: 0.7,
+        releaseMs: 150,
+      },
+      presets: [
+        {
+          id: 'streaming',
+          labelKey: 'preset.streaming',
+          sourceKey: 'preset.sources.streaming',
+          targetLufs: -14,
+        },
+      ],
       // Limiter is rendered inside the (collapsed) settings panel, so its store
       // slice must exist even though the panel starts hidden — mounting Limiter
       // reads these on setup.
@@ -26,6 +52,9 @@ vi.mock('@/stores/tabs', () => {
       setLimiterRelease: vi.fn(async () => true),
       setLimiterKnee: vi.fn(async () => true),
       setLimiterRatio: vi.fn(async () => true),
+      setProSettings: vi.fn(async () => true),
+      savePresets: vi.fn(async () => true),
+      applyPreset: vi.fn(async () => true),
       startConnection: vi.fn(() => {}),
       stopConnection: vi.fn(() => {}),
       toggleAutoBalance: vi.fn(async () => {}),

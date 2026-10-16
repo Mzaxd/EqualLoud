@@ -66,6 +66,12 @@ export interface LufsUpdate {
 export interface AudioGraphHandle {
   /** Apply a gain decision (dB). Smoothed over GAIN_SMOOTH_TC. */
   setGain(gainDb: number): void
+  /**
+   * Rescale the gain-smoothing feel (2.1 reaction speed): multiplies the
+   * smoothing time constants, divides the upward slew rate. 1 = normal. No-op
+   * on the volume-only fallback (it never smooths).
+   */
+  setResponseScale(scale: number): void
   /** Update the output limiter. */
   setLimiter(settings: LimiterSettings): void
   /** Subscribe to LUFS measurements (~LUFS_REPORT_HZ). Returns unsubscribe. */
@@ -412,6 +418,9 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
     setGain(gainDb) {
       current.setGain(gainDb)
     },
+    setResponseScale(scale) {
+      current.setResponseScale(scale)
+    },
     setLimiter(settings) {
       current.setLimiter(settings)
     },
@@ -497,6 +506,14 @@ function buildWebAudioHandle(
   // 0 dB, matching GainNode.gain.value's factory default on a fresh chain.
   const slew = new GainSlew({ maxRiseDbPerSec: GAIN_RISE_RATE_DB_PER_S })
 
+  // Reaction-speed tier (2.1): multiplies the smoothing time constants and
+  // divides the rise rate. Guarded so a corrupt SET_CONFIG value can only fall
+  // back to the tuned normal feel, never zero/negative time constants.
+  let responseScale = 1
+  function applyResponseScale(): void {
+    slew.setMaxRiseDbPerSec(GAIN_RISE_RATE_DB_PER_S / responseScale)
+  }
+
   // Playback chain: source -> gain -> limiter -> destination
   source.connect(gain)
   gain.connect(limiter)
@@ -577,19 +594,24 @@ function buildWebAudioHandle(
     setGain(gainDb: number) {
       if (ctx.state === 'closed') return
       // Direction-aware smoothing unchanged (see below), but the setpoint first
-      // passes the slew limiter: rises may only climb GAIN_RISE_RATE_DB_PER_S, drops
-      // land instantly. The volume-fallback path needs no slewing (it cannot
-      // boost). Verified offline via eval/ scenarios + manual listening; no
-      // unit test per the project's pure-functions-only rule.
+      // passes the slew limiter: rises may only climb GAIN_RISE_RATE_DB_PER_S
+      // (÷ responseScale), drops land instantly. The volume-fallback path needs
+      // no slewing (it cannot boost). Verified offline via eval/ scenarios +
+      // manual listening; no unit test per the project's pure-functions-only rule.
       const slewed = slew.next(gainDb, performance.now())
       // Direction-aware smoothing: a decrease (loud → target) attacks fast
       // because reducing gain never clicks; an increase (quiet → target)
       // releases slowly to avoid zipper noise. This is the asymmetry you want
       // for a loudness balancer — the painful case is a too-loud source, and
       // that's the one we now resolve in ~60 ms instead of ~150 ms.
-      const tc = slewed < currentGainDb ? GAIN_ATTACK_TC : GAIN_SMOOTH_TC
+      const tc = (slewed < currentGainDb ? GAIN_ATTACK_TC : GAIN_SMOOTH_TC) * responseScale
       gain.gain.setTargetAtTime(dbToGain(slewed), ctx.currentTime, tc)
       currentGainDb = slewed
+    },
+    setResponseScale(scale: number) {
+      if (!Number.isFinite(scale) || scale <= 0) return
+      responseScale = scale
+      applyResponseScale()
     },
     setLimiter(settings) {
       applyLimiter(limiter, ctx.currentTime, settings)
@@ -723,6 +745,9 @@ function makeVolumeFallback(el: HTMLMediaElement): AudioGraphHandle {
       if (baseVolume === null) baseVolume = el.volume
       const linear = dbToGain(gainDb)
       el.volume = Math.max(0, Math.min(1, baseVolume * linear))
+    },
+    setResponseScale() {
+      /* no-op: volume fallback applies decisions instantly by design */
     },
     setLimiter() {
       /* no-op: volume fallback cannot limit */

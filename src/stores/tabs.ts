@@ -3,11 +3,17 @@ import { ref, computed } from 'vue'
 
 import { MIN_BLOCKS_FOR_RELIABLE_LUFS } from '@/audio/balance'
 import {
+  DEFAULT_MAX_GAIN_DB,
+  FACTORY_PRESETS,
+  PRO_MAX_CUT_DB,
+} from '@/audio/config'
+import {
   POPUP_PORT_NAME,
   type LimiterSettings,
   type LogEntry,
   type Settings,
   type TabState,
+  type UserPreset,
 } from '@/messages/protocol'
 
 /**
@@ -44,10 +50,19 @@ function formatLogEntry(e: LogEntry): string {
 
 export const useTabsStore = defineStore('tabs', () => {
   const tabs = ref<CapturedTab[]>([])
+  // Fallback literal mirrors the SW's factory Settings (config.ts defaults) —
+  // same contract as the limiter fallback below: only lives until the first
+  // STATE_PUSH, but must not paint wrong values in the meantime.
   const settings = ref<Settings>({
     enabled: true,
     targetLufs: -14,
+    activePresetId: FACTORY_PRESETS[0]?.id ?? null,
+    maxBoostDb: DEFAULT_MAX_GAIN_DB,
+    maxCutDb: PRO_MAX_CUT_DB,
+    responseSpeed: 'normal',
+    strengthPct: 100,
   })
+  const presets = ref<UserPreset[]>(FACTORY_PRESETS.map((p) => ({ ...p })))
   // Fallback defaults mirror DEFAULT_LIMITER_SETTINGS (config.ts). The SW
   // overrides these via the first STATE_PUSH, but they must match so the brief
   // pre-push paint isn't wrong (2.0 lowered the ceiling default −2 → −1 dBTP).
@@ -74,6 +89,8 @@ export const useTabsStore = defineStore('tabs', () => {
   const hasCaptures = computed(() => tabs.value.length > 0)
   const isAutoBalancing = computed(() => settings.value.enabled)
   const targetLufs = computed(() => settings.value.targetLufs)
+  const maxBoostDb = computed(() => settings.value.maxBoostDb)
+  const maxCutDb = computed(() => settings.value.maxCutDb)
 
   const isLimiterEnabled = computed(() => limiter.value.enabled)
   const limiterThreshold = computed(() => limiter.value.thresholdDb)
@@ -91,12 +108,18 @@ export const useTabsStore = defineStore('tabs', () => {
       // this check, `r.tabs` below throws on the undefined and surfaces a
       // spurious error to the user.
       if (!resp || typeof resp !== 'object') return
-      const r = resp as { tabs?: CapturedTab[]; settings?: Settings; limiter?: LimiterSettings }
+      const r = resp as {
+        tabs?: CapturedTab[]
+        settings?: Settings
+        limiter?: LimiterSettings
+        presets?: UserPreset[]
+      }
       // Use hasOwnProperty checks rather than truthiness so a legitimate empty
       // array / 0 / null field is applied instead of skipped.
       if ('tabs' in r && r.tabs) tabs.value = r.tabs
       if ('settings' in r && r.settings) settings.value = r.settings
       if ('limiter' in r && r.limiter) limiter.value = r.limiter
+      if ('presets' in r && Array.isArray(r.presets)) presets.value = r.presets
       // A resolved GET_STATE proves the SW is alive — reset the reconnect
       // backoff here (not on every connect attempt, see startConnection).
       reconnectDelayMs = 100
@@ -194,6 +217,61 @@ export const useTabsStore = defineStore('tabs', () => {
     }
   }
 
+  // --- pro settings + presets (2.1) ----------------------------------------------
+
+  async function setProSettings(partial: {
+    maxBoostDb?: number
+    maxCutDb?: number
+    responseSpeed?: import('@/audio/config').ResponseSpeed
+    strengthPct?: number
+  }): Promise<boolean> {
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: 'SET_PRO_SETTINGS',
+        ...partial,
+      })) as { settings?: Settings }
+      if (resp.settings) settings.value = resp.settings
+      return true
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Failed'
+      return false
+    }
+  }
+
+  /** Full-replace save from the preset editor (also used by restore-factory). */
+  async function savePresets(list: UserPreset[]): Promise<boolean> {
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: 'SET_PRESETS',
+        presets: list,
+      })) as { presets?: UserPreset[] }
+      if (resp.presets) presets.value = resp.presets
+      return true
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Failed'
+      return false
+    }
+  }
+
+  /**
+   * Apply a preset by id: the SW adopts its target as live and marks it active
+   * (one atomic round-trip — the active preset is the write-back owner for
+   * later main-slider drags). Caps/ceiling are global and never touched here.
+   */
+  async function applyPreset(id: string): Promise<boolean> {
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: 'APPLY_PRESET',
+        id,
+      })) as { settings?: Settings }
+      if (resp.settings) settings.value = resp.settings
+      return true
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Failed'
+      return false
+    }
+  }
+
   function clearError(): void {
     error.value = null
   }
@@ -243,10 +321,12 @@ export const useTabsStore = defineStore('tabs', () => {
     tabs?: TabState[]
     settings?: Settings
     limiter?: LimiterSettings
+    presets?: UserPreset[]
   }): void {
     if (s.tabs) tabs.value = s.tabs
     if (s.settings) settings.value = s.settings
     if (s.limiter) limiter.value = s.limiter
+    if (Array.isArray(s.presets)) presets.value = s.presets
   }
 
   function startConnection(): void {
@@ -261,9 +341,15 @@ export const useTabsStore = defineStore('tabs', () => {
         tabs?: TabState[]
         settings?: Settings
         limiter?: LimiterSettings
+        presets?: UserPreset[]
       }
       if (m.type !== 'STATE_PUSH') return
-      applyState({ tabs: m.tabs, settings: m.settings, limiter: m.limiter })
+      applyState({
+        tabs: m.tabs,
+        settings: m.settings,
+        limiter: m.limiter,
+        presets: m.presets,
+      })
       // First pushed snapshot on a (re)connect proves the link is alive.
       // The reset MUST NOT live in startConnection itself: that runs again on
       // every reconnect attempt, and resetting there made the "exponential"
@@ -307,11 +393,14 @@ export const useTabsStore = defineStore('tabs', () => {
     tabs,
     settings,
     limiter,
+    presets,
     error,
     // computed
     hasCaptures,
     isAutoBalancing,
     targetLufs,
+    maxBoostDb,
+    maxCutDb,
     isLimiterEnabled,
     limiterThreshold,
     limiterAttack,
@@ -330,6 +419,9 @@ export const useTabsStore = defineStore('tabs', () => {
     setLimiterRelease,
     setLimiterKnee,
     setLimiterRatio,
+    setProSettings,
+    savePresets,
+    applyPreset,
     startConnection,
     stopConnection,
     clearError,

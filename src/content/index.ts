@@ -165,8 +165,12 @@ function startEqualLoud(): void {
         break
       case 'SET_CONFIG':
         // The SW sends config so newly-attached tabs pick up the current
-        // target. The content script itself doesn't need target — balancing
-        // is centralised in the SW — so this is a no-op apart from ack.
+        // target + the reaction-speed smoothing scale (and re-sends it when
+        // the tier changes). Target itself stays SW-side (balancing is
+        // centralised); the scale must reach every handle's gain smoothing.
+        if (typeof msg.responseScale === 'number' && Number.isFinite(msg.responseScale)) {
+          for (const h of manager.getHandles()) h.setResponseScale(msg.responseScale)
+        }
         break
       case 'SET_LIMITER':
         for (const h of manager.getHandles()) h.setLimiter(msg.settings)

@@ -18,15 +18,26 @@
  * of `migrate_v0_v1` — the first migration, applied to any pre-versioning data.
  */
 
-import { DEFAULT_LIMITER_SETTINGS, MAX_TARGET_LUFS, MIN_TARGET_LUFS } from '@/audio/config'
-import type { LimiterSettings, Settings } from '@/messages/protocol'
+import {
+  DEFAULT_LIMITER_SETTINGS,
+  DEFAULT_MAX_GAIN_DB,
+  FACTORY_PRESETS,
+  isResponseSpeed,
+  MAX_TARGET_LUFS,
+  MIN_TARGET_LUFS,
+  PRO_MAX_CUT_DB,
+  STRENGTH_MAX_PCT,
+  STRENGTH_MIN_PCT,
+} from '@/audio/config'
+import type { LimiterSettings, Settings, UserPreset } from '@/messages/protocol'
+import { sanitizePresets } from '@/storage/presets'
 
 /**
  * The current schema version. Bump this whenever you change the shape of the
- * stored `settings` or `limiter` objects, and append a new
+ * stored `settings` / `limiter` / `presets` objects, and append a new
  * `migrate_vN_vNplus1` step below.
  */
-export const CURRENT_SCHEMA_VERSION = 2
+export const CURRENT_SCHEMA_VERSION = 3
 
 /** What we expect to read back from storage (version-tagged payload). */
 export interface VersionedPayload {
@@ -34,12 +45,15 @@ export interface VersionedPayload {
   __v?: number
   settings?: Partial<Settings>
   limiter?: Partial<LimiterSettings>
+  /** Raw (unvalidated) stored preset list — sanitize before use. */
+  presets?: unknown
 }
 
 export interface MigratedPayload {
   __v: number
   settings: Settings
   limiter: LimiterSettings
+  presets: UserPreset[]
 }
 
 /**
@@ -61,6 +75,9 @@ function migrate_v0_v1(payload: VersionedPayload): VersionedPayload {
   // NOTE: do NOT set __v here — the migratePayload() loop owns version
   // bookkeeping. Each step only transforms the data shape.
   const out: VersionedPayload = {}
+  // Carry the preset list through untouched (v3 data can pass through this
+  // step when a stored __v is missing/corrupt); sanitize happens in v2→v3.
+  if ('presets' in payload) out.presets = payload.presets
 
   // --- settings ---
   const s = payload.settings
@@ -93,7 +110,8 @@ function migrate_v0_v1(payload: VersionedPayload): VersionedPayload {
 }
 
 /**
- * v1 → v2: the user-facing target-LUFS axis shrank from [−60, 0] to [−36, −6]
+ * v1 → v2 (2.1.0): the user-facing target-LUFS axis shrank from [−60, 0] to
+ * [−36, −6]
  * (docs/superpowers/specs/2026-08-30-target-lufs-slider-range-design.md).
  * Clamp a stored target into the new range so a value no slider surface can
  * display (e.g. a −50 set under the old axis) converges to the nearest
@@ -122,12 +140,83 @@ function migrate_v1_v2(payload: VersionedPayload): VersionedPayload {
 }
 
 /**
+ * v2 → v3 (2.2): pro settings + the user-owned preset list. v2 payloads —
+ * including everything written by the 2.1.0 target-clamp release — predate
+ * these fields, so this step upgrades them:
+ *
+ * - `settings` gains `maxBoostDb` / `maxCutDb` / `responseSpeed` /
+ *   `strengthPct` (values of the right type are clamped into their adjustable
+ *   ranges; absent fields stay absent — hydratePayload fills factory defaults
+ *   equal to pre-2.2 behaviour, so upgrading changes nothing audibly) and
+ *   `activePresetId`. The active preset is *derived* for upgraders: target
+ *   sitting exactly on a factory preset → that preset is active; anything
+ *   else → explicit null ("custom"), so the main slider never silently writes
+ *   into a preset the user never chose.
+ * - `presets` seeds the factory list (target-only scenarios) when absent. A
+ *   stored array is sanitized in place (corrupt entries dropped/clamped,
+ *   duplicate ids collapsed, unknown fields like the never-shipped per-preset
+ *   cap fields stripped) rather than replaced, so an upgrade never discards
+ *   user edits.
+ */
+function migrate_v2_v3(payload: VersionedPayload): VersionedPayload {
+  const out: VersionedPayload = { ...payload }
+
+  const s = payload.settings
+  if (s) {
+    const picked: Partial<Settings> = { ...s }
+    if (typeof s.maxBoostDb === 'number' && Number.isFinite(s.maxBoostDb)) {
+      picked.maxBoostDb = Math.min(DEFAULT_MAX_GAIN_DB, Math.max(0, s.maxBoostDb))
+    } else {
+      // Corrupt/non-number: drop rather than pass through (a string here would
+      // surface as NaN gain math downstream). hydratePayload re-defaults it.
+      delete picked.maxBoostDb
+    }
+    if (typeof s.maxCutDb === 'number' && Number.isFinite(s.maxCutDb)) {
+      picked.maxCutDb = Math.min(PRO_MAX_CUT_DB, Math.max(0, s.maxCutDb))
+    } else {
+      delete picked.maxCutDb
+    }
+    // Reaction speed + strength (Pro settings): same defensive pattern as
+    // the caps — valid values pass (strength clamped into its slider range),
+    // anything else is dropped so hydratePayload re-defaults it.
+    if (isResponseSpeed(s.responseSpeed)) {
+      picked.responseSpeed = s.responseSpeed
+    } else {
+      delete picked.responseSpeed
+    }
+    if (typeof s.strengthPct === 'number' && Number.isFinite(s.strengthPct)) {
+      picked.strengthPct = Math.min(STRENGTH_MAX_PCT, Math.max(STRENGTH_MIN_PCT, s.strengthPct))
+    } else {
+      delete picked.strengthPct
+    }
+    if (typeof s.activePresetId === 'string' && s.activePresetId.trim() !== '') {
+      picked.activePresetId = s.activePresetId
+    } else {
+      const target =
+        typeof s.targetLufs === 'number' && Number.isFinite(s.targetLufs)
+          ? s.targetLufs
+          : undefined
+      const match = FACTORY_PRESETS.find((p) => p.targetLufs === target)
+      picked.activePresetId = match ? match.id : null
+    }
+    out.settings = picked
+  }
+
+  out.presets = Array.isArray(payload.presets)
+    ? sanitizePresets(payload.presets)
+    : FACTORY_PRESETS.map((p) => ({ ...p }))
+
+  return out
+}
+
+/**
  * The ordered list of migrations. Index N migrates version N → N+1.
- * To add v2 → v3: append `{ from: 2, migrate: migrate_v2_v3 }` here.
+ * To add v3 → v4: append `{ from: 3, migrate: migrate_v3_v4 }` here.
  */
 const MIGRATIONS: { from: number; migrate: (p: VersionedPayload) => VersionedPayload }[] = [
   { from: 0, migrate: migrate_v0_v1 },
   { from: 1, migrate: migrate_v1_v2 },
+  { from: 2, migrate: migrate_v2_v3 },
 ]
 
 /**
@@ -167,5 +256,11 @@ export function hydratePayload(
     __v: migrated.__v ?? CURRENT_SCHEMA_VERSION,
     settings: { ...defaultSettings, ...(migrated.settings ?? {}) },
     limiter: { ...DEFAULT_LIMITER_SETTINGS, ...(migrated.limiter ?? {}) },
+    // Absent (never seeded / corrupt non-array) → factory list. A present
+    // array is taken as-is after sanitize — even empty, because "user deleted
+    // every preset" is a valid state that restore-factory can reverse.
+    presets: Array.isArray(migrated.presets)
+      ? sanitizePresets(migrated.presets)
+      : FACTORY_PRESETS.map((p) => ({ ...p })),
   }
 }

@@ -34,7 +34,15 @@ interface GetStateResponse {
     maxGainDb: number
     balanceEnabled: boolean
   }>
-  settings: { enabled: boolean; targetLufs: number }
+  settings: {
+    enabled: boolean
+    targetLufs: number
+    activePresetId: string | null
+    maxBoostDb: number
+    maxCutDb: number
+    responseSpeed: 'fast' | 'normal' | 'slow'
+    strengthPct: number
+  }
   limiter: {
     enabled: boolean
     thresholdDb: number
@@ -43,6 +51,13 @@ interface GetStateResponse {
     attackMs: number
     releaseMs: number
   }
+  presets: Array<{
+    id: string
+    name?: string
+    labelKey?: string
+    sourceKey?: string
+    targetLufs: number
+  }>
 }
 
 interface EqualLoudFixtures {
