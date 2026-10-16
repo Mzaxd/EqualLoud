@@ -45,3 +45,7 @@ e2e-report/
 .zcode/
 .hallmark/
 .playwright-mcp/
+.mimosa/
+
+# Promo video workspace (hyperframes, has its own node_modules)
+video/
