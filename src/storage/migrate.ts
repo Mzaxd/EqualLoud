@@ -193,9 +193,7 @@ function migrate_v2_v3(payload: VersionedPayload): VersionedPayload {
       picked.activePresetId = s.activePresetId
     } else {
       const target =
-        typeof s.targetLufs === 'number' && Number.isFinite(s.targetLufs)
-          ? s.targetLufs
-          : undefined
+        typeof s.targetLufs === 'number' && Number.isFinite(s.targetLufs) ? s.targetLufs : undefined
       const match = FACTORY_PRESETS.find((p) => p.targetLufs === target)
       picked.activePresetId = match ? match.id : null
     }

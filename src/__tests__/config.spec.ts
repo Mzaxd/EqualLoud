@@ -4,9 +4,9 @@ import {
   BOOST_REPORT_HZ,
   BOOST_REPORT_MS,
   DEFAULT_TARGET_LUFS,
+  FACTORY_PRESETS,
   GAIN_ATTACK_TC,
   GAIN_SMOOTH_TC,
-  LOUDNESS_PRESETS,
   LUFS_REPORT_HZ,
   MAX_TARGET_LUFS,
   MIN_TARGET_LUFS,
@@ -51,7 +51,7 @@ describe('target-LUFS slider bounds', () => {
   })
 
   it('covers the factory default and every built-in preset', () => {
-    for (const p of LOUDNESS_PRESETS) {
+    for (const p of FACTORY_PRESETS) {
       expect(p.targetLufs).toBeGreaterThanOrEqual(MIN_TARGET_LUFS)
       expect(p.targetLufs).toBeLessThanOrEqual(MAX_TARGET_LUFS)
     }

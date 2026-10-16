@@ -235,7 +235,10 @@ describe('migrate v2→v3 (pro settings + presets)', () => {
     expect(out.__v).toBe(3)
     expect(out.settings?.targetLufs).toBe(-14)
     expect(out.settings?.activePresetId).toBe('streaming')
-    expect(out.presets?.map((p) => (p as { id: string }).id)).toEqual(['streaming', 'broadcast'])
+    expect((out.presets as Array<{ id: string }>).map((p) => p.id)).toEqual([
+      'streaming',
+      'broadcast',
+    ])
   })
 })
 

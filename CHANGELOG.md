@@ -5,21 +5,7 @@ All notable changes to **EqualLoud** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.1.0] — 2026-08-30
-
-### Added
-- **Target range enforced end-to-end.** The [−36, −6] LUFS bounds are now a
-  shared config constant, checked in every layer: the popup knob axis, the
-  Options slider, a service-worker clamp on `SET_TARGET_LUFS` messages, and a
-  v1→v2 storage migration that clamps any stored target into range and drops
-  corrupt non-numeric values instead of passing them through.
-
-### Changed
-- **Target-LUFS slider narrowed to [−36, −6].** The old [−60, 0] axis allowed
-  nonsense targets: −60 demands a ~+54 dB boost the protection limiter would
-  clamp into pumping mush, and 0 LUFS forces maximum compression. The popup
-  meter and knob are retargeted to the practical axis; existing stored
-  targets migrate automatically.
+## [2.2.0] — 2026-10-16
 
 ### Added
 - **Adjustable boost/cut caps (Pro panel).** New "max boost" (0…+24 dB) and
@@ -42,9 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **True-Peak ceiling exposed.** The output-protection ceiling (−1 dBTP per
   EBU R128 by default, −10…0 adjustable) is now a slider in the Pro panel /
   options page — previously hardcoded and hidden. The Pro panel's clipping
-  indicator follows the configured ceiling instead of a fixed −1.
+  indicator follows the configured ceiling instead of a fixed −1, and the
+  slider's info tip explains what raising vs. lowering it does audibly.
 - **User-defined presets (popup-first).** Presets are now user-owned named
-  loudness scenarios (storage schema v2): the popup row gains a per-preset
+  loudness scenarios (storage schema v3): the popup row gains a per-preset
   gear (rename + note + two-step delete, auto-saved) and a trailing "＋" that
   creates a new preset from the current target and activates it. Every block
   shows a top-left "?" bubble with the preset's note — the user's text wins,
@@ -60,10 +47,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Build guard for Chrome i18n key names.** The `_locales` flattener now
   fails the build when a vue-i18n key contains characters Chrome's i18n
   rejects (anything outside letters/digits/underscore). A hyphenated key
-  (`pro.response-fast`) during 2.1 development produced a dist that Chrome
+  (`pro.response-fast`) during development produced a dist that Chrome
   silently refused to load — extension dead on install while every unit test
   stayed green; the guard plus a pinned spec makes that failure class
   impossible to ship.
+
+## [2.1.0] — 2026-08-30
+
+### Added
+- **Target range enforced end-to-end.** The [−36, −6] LUFS bounds are now a
+  shared config constant, checked in every layer: the popup knob axis, the
+  Options slider, a service-worker clamp on `SET_TARGET_LUFS` messages, and a
+  v1→v2 storage migration that clamps any stored target into range and drops
+  corrupt non-numeric values instead of passing them through.
+
+### Changed
+- **Target-LUFS slider narrowed to [−36, −6].** The old [−60, 0] axis allowed
+  nonsense targets: −60 demands a ~+54 dB boost the protection limiter would
+  clamp into pumping mush, and 0 LUFS forces maximum compression. The popup
+  meter and knob are retargeted to the practical axis; existing stored
+  targets migrate automatically.
+
+### Fixed
 - **Mono loudness over-read (2.0.1 regression).** The worklet node's `explicit`
   stereo wiring up-mixed single-channel media to identical L/R before
   measurement, so the mono energy guard never fired and mono LUFS read ~+3 dB
