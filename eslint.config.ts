@@ -41,6 +41,10 @@ export default [
     // Offline algorithm-tuning harness; dev-only, not shipped, has its own
     // vitest config (vitest.eval.config.ts).
     'eval/**',
+    // Local AI-agent / video-production workspaces (gitignored, never shipped).
+    '.zcode',
+    'mimosa',
+    'video',
   ]),
   {
     languageOptions: {

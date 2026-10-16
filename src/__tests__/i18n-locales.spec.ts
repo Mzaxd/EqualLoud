@@ -30,7 +30,7 @@ describe('flattenMessages (Chrome i18n key guard)', () => {
     const en = (await import('../locales/en.json')).default
     const zh = (await import('../locales/zh_CN.json')).default
     // Throws if any shipped key carries a Chrome-rejected character.
-    expect(() => flattenMessages(en as object)).not.toThrow()
-    expect(() => flattenMessages(zh as object)).not.toThrow()
+    expect(() => flattenMessages(en as Record<string, unknown>)).not.toThrow()
+    expect(() => flattenMessages(zh as Record<string, unknown>)).not.toThrow()
   })
 })

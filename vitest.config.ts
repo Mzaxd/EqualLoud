@@ -10,8 +10,17 @@ export default mergeConfig(
     test: {
       environment: 'jsdom',
       // Exclude e2e (Playwright) and eval (heavy balance-evaluation suite,
-      // run via `pnpm test:eval` with its own config).
-      exclude: [...configDefaults.exclude, 'e2e/**', 'eval/**'],
+      // run via `pnpm test:eval` with its own config), plus the gitignored
+      // local AI-agent / video-production workspaces that carry their own
+      // tests built for a different root.
+      exclude: [
+        ...configDefaults.exclude,
+        'e2e/**',
+        'eval/**',
+        '.zcode/**',
+        'mimosa/**',
+        'video/**',
+      ],
       root: fileURLToPath(new URL('./', import.meta.url)),
       coverage: {
         provider: 'v8',
