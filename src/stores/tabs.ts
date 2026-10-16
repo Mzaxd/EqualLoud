@@ -2,11 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
 import { MIN_BLOCKS_FOR_RELIABLE_LUFS } from '@/audio/balance'
-import {
-  DEFAULT_MAX_GAIN_DB,
-  FACTORY_PRESETS,
-  PRO_MAX_CUT_DB,
-} from '@/audio/config'
+import { DEFAULT_MAX_GAIN_DB, FACTORY_PRESETS, PRO_MAX_CUT_DB } from '@/audio/config'
 import {
   POPUP_PORT_NAME,
   type LimiterSettings,

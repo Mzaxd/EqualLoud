@@ -300,7 +300,10 @@ function maybeBalance(force = false): void {
   const now = Date.now()
   // The reaction-speed tier sets the decision period (fast 50 / normal 100 /
   // slow 200 ms); user-initiated changes still bypass the throttle.
-  if (!force && shouldThrottleBalance(lastBalanceMs, now, RESPONSE_TIERS[settings.responseSpeed].throttleMs)) {
+  if (
+    !force &&
+    shouldThrottleBalance(lastBalanceMs, now, RESPONSE_TIERS[settings.responseSpeed].throttleMs)
+  ) {
     return
   }
   lastBalanceMs = now
@@ -459,7 +462,9 @@ async function handleSetProSettings(partial: {
     settings.responseSpeed = next
   }
   if (typeof partial.strengthPct === 'number' && Number.isFinite(partial.strengthPct)) {
-    const next = Math.round(Math.min(STRENGTH_MAX_PCT, Math.max(STRENGTH_MIN_PCT, partial.strengthPct)))
+    const next = Math.round(
+      Math.min(STRENGTH_MAX_PCT, Math.max(STRENGTH_MIN_PCT, partial.strengthPct)),
+    )
     if (next !== settings.strengthPct) decisionChanged = true
     settings.strengthPct = next
   }

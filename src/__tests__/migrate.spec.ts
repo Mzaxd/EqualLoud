@@ -217,7 +217,13 @@ describe('migrate v2→v3 (pro settings + presets)', () => {
     })
     expect(out.presets).toEqual([
       { id: 'mine', name: 'Mine', labelKey: undefined, sourceKey: undefined, targetLufs: -20 },
-      { id: 'streaming', name: undefined, labelKey: undefined, sourceKey: undefined, targetLufs: -14 },
+      {
+        id: 'streaming',
+        name: undefined,
+        labelKey: undefined,
+        sourceKey: undefined,
+        targetLufs: -14,
+      },
     ])
   })
 

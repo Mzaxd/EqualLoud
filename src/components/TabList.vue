@@ -41,9 +41,7 @@ function formatMicro(tab: { integrated?: number; lra?: number }): string {
  * the live Pro setting (2.1) instead of the old compile-time constant — a user
  * who caps boosting at +12 dB should see +10 flagged as big, not wait for +19.
  */
-const bigGainBadgeDb = computed(() =>
-  Math.round(Math.max(1, tabsStore.settings.maxBoostDb) * 0.8),
-)
+const bigGainBadgeDb = computed(() => Math.round(Math.max(1, tabsStore.settings.maxBoostDb) * 0.8))
 
 /** Tailwind-style class for the gain badge: big boost → bright honey, normal
  *  boost → honey, cut (attenuation) → cool blue. */

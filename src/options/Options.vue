@@ -3,9 +3,9 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { MAX_TARGET_LUFS, MIN_TARGET_LUFS } from '@/audio/config'
+import ProControls from '@/components/ProControls.vue'
 import { useDebouncedCallback } from '@/composables/useDebouncedRef'
 import PresetManager from '@/options/PresetManager.vue'
-import ProControls from '@/components/ProControls.vue'
 import { useSettingsStore } from '@/stores/settings'
 import { useTabsStore } from '@/stores/tabs'
 

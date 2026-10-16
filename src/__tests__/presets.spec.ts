@@ -1,12 +1,23 @@
 import { describe, it, expect } from 'vitest'
 
 import { FACTORY_PRESETS, MAX_PRESETS } from '@/audio/config'
-import { newPresetId, restoreFactoryPresets, sanitizePreset, sanitizePresets } from '@/storage/presets'
+import {
+  newPresetId,
+  restoreFactoryPresets,
+  sanitizePreset,
+  sanitizePresets,
+} from '@/storage/presets'
 
 describe('sanitizePreset', () => {
   it('rebuilds a valid preset from minimal input using factory defaults', () => {
     const p = sanitizePreset({ id: 'x' })
-    expect(p).toEqual({ id: 'x', name: undefined, labelKey: undefined, sourceKey: undefined, targetLufs: -14 })
+    expect(p).toEqual({
+      id: 'x',
+      name: undefined,
+      labelKey: undefined,
+      sourceKey: undefined,
+      targetLufs: -14,
+    })
   })
 
   it('clamps the target into [-60, 0] and rounds to whole LUFS', () => {
@@ -16,8 +27,20 @@ describe('sanitizePreset', () => {
   })
 
   it('strips unknown fields (the never-shipped per-preset cap fields)', () => {
-    const p = sanitizePreset({ id: 'x', targetLufs: -20, maxBoostDb: 6, maxCutDb: 10, ceilingDbtp: -2 })
-    expect(p).toEqual({ id: 'x', name: undefined, labelKey: undefined, sourceKey: undefined, targetLufs: -20 })
+    const p = sanitizePreset({
+      id: 'x',
+      targetLufs: -20,
+      maxBoostDb: 6,
+      maxCutDb: 10,
+      ceilingDbtp: -2,
+    })
+    expect(p).toEqual({
+      id: 'x',
+      name: undefined,
+      labelKey: undefined,
+      sourceKey: undefined,
+      targetLufs: -20,
+    })
   })
 
   it('drops NaN targets (corrupt storage) instead of clamping to NaN', () => {

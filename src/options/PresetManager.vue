@@ -51,12 +51,7 @@ async function restoreFactory(): Promise<void> {
   <div class="pm">
     <p v-if="presets.length === 0" class="empty">{{ t('presetEditor.empty') }}</p>
     <ul class="list">
-      <li
-        v-for="p in presets"
-        :key="p.id"
-        class="item"
-        :class="{ active: activeId === p.id }"
-      >
+      <li v-for="p in presets" :key="p.id" class="item" :class="{ active: activeId === p.id }">
         <div class="item-head">
           <div class="item-title">
             <span class="name">{{ displayName(p) }}</span>
@@ -73,9 +68,7 @@ async function restoreFactory(): Promise<void> {
               @click="requestDelete(p)"
             >
               {{
-                armedDeleteId === p.id
-                  ? t('presetEditor.confirmDelete')
-                  : t('presetEditor.delete')
+                armedDeleteId === p.id ? t('presetEditor.confirmDelete') : t('presetEditor.delete')
               }}
             </button>
           </div>

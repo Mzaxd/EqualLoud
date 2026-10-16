@@ -102,7 +102,10 @@ test.describe('EqualLoud pro settings + presets (2.1)', () => {
     await popup.close()
   })
 
-  test('tapping a preset adopts its target and marks it active', async ({ context, extensionId }) => {
+  test('tapping a preset adopts its target and marks it active', async ({
+    context,
+    extensionId,
+  }) => {
     const popup = await openPopup(context, extensionId)
 
     // Fresh install: streaming (-14) is active by default. Tap broadcast.
@@ -159,15 +162,20 @@ test.describe('EqualLoud pro settings + presets (2.1)', () => {
     await popup.close()
   })
 
-  test('the ＋ block creates a preset from the current target', async ({ context, extensionId }) => {
+  test('the ＋ block creates a preset from the current target', async ({
+    context,
+    extensionId,
+  }) => {
     const popup = await openPopup(context, extensionId)
     await popup.locator('.seg.add').click()
     await expect
       .poll(
         async () => {
           const s = await getState(context, extensionId)
-          return s.presets.length === 3 && s.settings.activePresetId !== null &&
-            s.settings.activePresetId !== 'streaming' && s.settings.activePresetId !== 'broadcast'
+          return s.presets.length === 3 &&
+            s.settings.activePresetId !== null &&
+            s.settings.activePresetId !== 'streaming' &&
+            s.settings.activePresetId !== 'broadcast'
             ? s.presets.find((p) => p.id === s.settings.activePresetId)?.name
             : null
         },
@@ -238,10 +246,13 @@ test.describe('EqualLoud pro settings + presets (2.1)', () => {
     })
 
     await expect
-      .poll(async () => {
-        const s: GetStateResponse = await getState(context, extensionId)
-        return s.presets.map((p) => p.id)
-      }, { timeout: 10_000, message: 'user preset list to be stored' })
+      .poll(
+        async () => {
+          const s: GetStateResponse = await getState(context, extensionId)
+          return s.presets.map((p) => p.id)
+        },
+        { timeout: 10_000, message: 'user preset list to be stored' },
+      )
       .toEqual(['night'])
 
     // Deleting the active preset deselected it without touching the target.

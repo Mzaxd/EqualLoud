@@ -144,6 +144,10 @@ export function computeBalanceGains(
  * `lastRunMs` and `nowMs` are epoch milliseconds (e.g. Date.now()).
  * `periodMs` overrides {@link BALANCE_THROTTLE_MS} (the reaction-speed tier).
  */
-export function shouldThrottleBalance(lastRunMs: number, nowMs: number, periodMs = BALANCE_THROTTLE_MS): boolean {
+export function shouldThrottleBalance(
+  lastRunMs: number,
+  nowMs: number,
+  periodMs = BALANCE_THROTTLE_MS,
+): boolean {
   return nowMs - lastRunMs < periodMs
 }

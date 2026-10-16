@@ -19,12 +19,12 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { MAX_PRESETS, PRESET_NAME_MAX, PRESET_NOTE_MAX } from '@/audio/config'
 import InfoTip from '@/components/InfoTip.vue'
 import { useDebouncedCallback } from '@/composables/useDebouncedRef'
-import { MAX_PRESETS, PRESET_NAME_MAX, PRESET_NOTE_MAX } from '@/audio/config'
+import type { UserPreset } from '@/messages/protocol'
 import { newPresetId } from '@/storage/presets'
 import { useTabsStore } from '@/stores/tabs'
-import type { UserPreset } from '@/messages/protocol'
 
 defineOptions({ name: 'Presets' })
 
@@ -193,7 +193,16 @@ async function addPreset(): Promise<void> {
         :title="t('presetEditor.addPreset')"
         @click="addPreset"
       >
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+        <svg
+          viewBox="0 0 24 24"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.4"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
           <path d="M12 5v14M5 12h14" />
         </svg>
       </button>
@@ -229,7 +238,9 @@ async function addPreset(): Promise<void> {
             class="txt note"
             rows="2"
             :value="noteDraft"
-            :placeholder="editing.sourceKey ? t(editing.sourceKey) : t('presetEditor.notePlaceholder')"
+            :placeholder="
+              editing.sourceKey ? t(editing.sourceKey) : t('presetEditor.notePlaceholder')
+            "
             :maxlength="PRESET_NOTE_MAX"
             :aria-label="t('presetEditor.notePlaceholder')"
             @input="onNoteInput"

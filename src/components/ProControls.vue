@@ -16,8 +16,6 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import InfoTip from '@/components/InfoTip.vue'
-import { useDebouncedCallback } from '@/composables/useDebouncedRef'
 import {
   CEILING_MAX_DBTP,
   CEILING_MIN_DBTP,
@@ -28,6 +26,8 @@ import {
   STRENGTH_MIN_PCT,
   type ResponseSpeed,
 } from '@/audio/config'
+import InfoTip from '@/components/InfoTip.vue'
+import { useDebouncedCallback } from '@/composables/useDebouncedRef'
 import { useTabsStore } from '@/stores/tabs'
 
 defineOptions({ name: 'ProControls' })

@@ -2,8 +2,8 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-import Presets from '@/components/Presets.vue'
 import InfoTip from '@/components/InfoTip.vue'
+import Presets from '@/components/Presets.vue'
 import { i18n } from '@/i18n'
 
 const mocks = vi.hoisted(() => ({
@@ -27,7 +27,13 @@ const CUSTOM_EVENING = {
 vi.mock('@/stores/tabs', () => ({
   useTabsStore: () => ({
     presets: [FACTORY_STREAMING, CUSTOM_EVENING],
-    settings: { enabled: true, targetLufs: -14, activePresetId: 'streaming', maxBoostDb: 24, maxCutDb: 60 },
+    settings: {
+      enabled: true,
+      targetLufs: -14,
+      activePresetId: 'streaming',
+      maxBoostDb: 24,
+      maxCutDb: 60,
+    },
     applyPreset: mocks.applyPreset,
     savePresets: mocks.savePresets,
   }),
@@ -169,11 +175,14 @@ describe('Presets', () => {
     beforeEach(() => {
       vi.doMock('@/stores/tabs', () => ({
         useTabsStore: () => ({
-          presets: [
-            { ...FACTORY_STREAMING, note: 'My everyday target' },
-            CUSTOM_EVENING,
-          ],
-          settings: { enabled: true, targetLufs: -14, activePresetId: 'streaming', maxBoostDb: 24, maxCutDb: 60 },
+          presets: [{ ...FACTORY_STREAMING, note: 'My everyday target' }, CUSTOM_EVENING],
+          settings: {
+            enabled: true,
+            targetLufs: -14,
+            activePresetId: 'streaming',
+            maxBoostDb: 24,
+            maxCutDb: 60,
+          },
           applyPreset: mocks.applyPreset,
           savePresets: mocks.savePresets,
         }),

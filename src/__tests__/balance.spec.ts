@@ -130,9 +130,9 @@ describe('computeBalanceGains strength (normalisation %)', () => {
   it('applies a fraction of the needed correction', () => {
     // raw = -14 - (-30) = +16 → 50% = +8
     const tabs = [makeTab({ shortTerm: -30, maxGainDb: 24 })]
-    expect(
-      computeBalanceGains(tabs, -14, { minBlocks: 1, minGainDb: -60, strength: 0.5 }),
-    ).toEqual([{ tabId: 1, gainDb: 8 }])
+    expect(computeBalanceGains(tabs, -14, { minBlocks: 1, minGainDb: -60, strength: 0.5 })).toEqual(
+      [{ tabId: 1, gainDb: 8 }],
+    )
   })
 
   it('softens attenuations symmetrically', () => {
