@@ -1,0 +1,8 @@
+{
+  "extName": "EqualLoud — Automatischer Lautstärke-Normalisierer",
+  "extDescription": "Gleicht die Lautstärke aller Audio- und Video-Tabs automatisch an. 100 % lokal: keine Datenerfassung, kein Upload, kein Tracking.",
+  "commands": {
+    "toggleGlobal": "Globale Lautstärkeanpassung umschalten",
+    "toggleTab": "Bypass (A/B-Vergleich) für aktuellen Tab umschalten"
+  }
+}

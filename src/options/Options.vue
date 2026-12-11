@@ -6,6 +6,7 @@ import { MAX_TARGET_LUFS, MIN_TARGET_LUFS } from '@/audio/config'
 import ProControls from '@/components/ProControls.vue'
 import { useDebouncedCallback } from '@/composables/useDebouncedRef'
 import PresetManager from '@/options/PresetManager.vue'
+import SiteRules from '@/options/SiteRules.vue'
 import { useSettingsStore } from '@/stores/settings'
 import { useTabsStore } from '@/stores/tabs'
 
@@ -146,6 +147,12 @@ onUnmounted(() => {
       <section class="card">
         <h2 class="card-title">{{ t('presetEditor.title') }}</h2>
         <PresetManager />
+      </section>
+
+      <!-- Per-site blacklist / whitelist rules (2.3) -->
+      <section class="card">
+        <h2 class="card-title">{{ t('siteRules.title') }}</h2>
+        <SiteRules />
       </section>
 
       <!-- Locale -->

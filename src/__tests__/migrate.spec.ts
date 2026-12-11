@@ -20,6 +20,7 @@ const DEFAULT_SETTINGS: Settings = {
   maxCutDb: PRO_MAX_CUT_DB,
   responseSpeed: 'normal',
   strengthPct: 100,
+  nightMode: false,
 }
 
 describe('migratePayload', () => {
@@ -232,9 +233,11 @@ describe('migrate v2→v3 (pro settings + presets)', () => {
     // the [−36, −6] range, nothing else. v2→v3 must seed presets + derive the
     // active preset without touching the stored target.
     const out = migratePayload({ __v: 2, settings: { enabled: true, targetLufs: -14 } })
-    expect(out.__v).toBe(3)
+    expect(out.__v).toBe(CURRENT_SCHEMA_VERSION)
     expect(out.settings?.targetLufs).toBe(-14)
     expect(out.settings?.activePresetId).toBe('streaming')
+    expect(out.siteRuleMode).toBe('blacklist')
+    expect(out.siteRules).toEqual([])
     expect((out.presets as Array<{ id: string }>).map((p) => p.id)).toEqual([
       'streaming',
       'broadcast',

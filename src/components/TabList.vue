@@ -109,6 +109,23 @@ async function handleToggleBalance(tabId: number): Promise<void> {
   await tabsStore.toggleBalance(tabId)
 }
 
+async function handleToggleSiteRule(hostname: string | undefined): Promise<void> {
+  if (!hostname) return
+  await tabsStore.toggleSiteRule(hostname)
+}
+
+function siteActionTitle(tab: { hostname?: string; siteDisabled?: boolean }): string {
+  const host = tab.hostname ?? ''
+  if (tabsStore.siteRuleMode === 'blacklist') {
+    return tab.siteDisabled
+      ? t('siteRules.reEnableSite', { host })
+      : t('siteRules.disableSite', { host })
+  }
+  return tab.siteDisabled
+    ? t('siteRules.allowSite', { host })
+    : t('siteRules.disallowSite', { host })
+}
+
 const tabs = computed(() => tabsStore.tabs)
 // Per-tab balance toggle is meaningless when the global switch is off, so the
 // rows disable + dim in that state.
@@ -124,58 +141,92 @@ const globalEnabled = computed(() => tabsStore.isAutoBalancing)
 
     <TransitionGroup name="tab-item" tag="div" class="tab-list-rows">
       <div v-for="tab in tabs" :key="tab.tabId" class="tab-item">
-        <button
-          type="button"
-          class="tab"
-          :class="{ bypass: globalEnabled && !tab.balanceEnabled }"
-          :disabled="!globalEnabled"
-          :title="
-            globalEnabled
-              ? tab.balanceEnabled
-                ? t('tabs.balance.onHint')
-                : t('tabs.balance.offHint')
-              : t('popup.status.disabled')
-          "
-          @click="handleToggleBalance(tab.tabId)"
-        >
-          <span class="fav">
-            <img
-              v-if="tab.url"
-              :src="getFaviconUrl(tab)"
-              alt=""
-              @error="($event.target as HTMLImageElement).style.display = 'none'"
-            />
-            <span v-else class="g">{{ fallbackGlyph(tab.url, tab.title) }}</span>
-          </span>
-          <span class="ttitle">{{ tab.title }}</span>
-
-          <!-- No aria-live here: this readout churns at the ~10 Hz balance
-               rate and a live region on it floods screen-reader announcement
-               queues; the row label + tooltip already convey the state. -->
-          <span
-            v-if="globalEnabled && tab.balanceEnabled && !isAnalyzing(tab)"
-            :class="gainClass(tab.appliedGainDb)"
+        <div class="tab-row">
+          <button
+            type="button"
+            class="tab"
+            :class="{ bypass: globalEnabled && (!tab.balanceEnabled || tab.siteDisabled) }"
+            :disabled="!globalEnabled || tab.siteDisabled"
+            :title="
+              !globalEnabled
+                ? t('popup.status.disabled')
+                : tab.siteDisabled
+                  ? t('siteRules.siteDisabledBadge')
+                  : tab.balanceEnabled
+                    ? t('tabs.balance.onHint')
+                    : t('tabs.balance.offHint')
+            "
+            @click="handleToggleBalance(tab.tabId)"
           >
-            {{ formatGain(tab.appliedGainDb) }}
-          </span>
-          <!-- "Analyzing" indicator: takes over the gain-readout slot while the
-               worklet gathers LUFS samples. No extra row, zero added height. -->
-          <span
-            v-else-if="globalEnabled && tab.balanceEnabled && isAnalyzing(tab)"
-            class="analyzing"
-          >
-            <span class="status-dot"></span>
-            <span class="analyzing-text">{{ t('tabs.status.collecting') }}</span>
-          </span>
-          <span v-else-if="globalEnabled && !tab.balanceEnabled" class="gain muted">{{
-            t('tabs.balance.bypass')
-          }}</span>
-          <span v-else class="gain muted">{{ t('tabs.balance.dash') }}</span>
+            <span class="fav">
+              <img
+                v-if="tab.url"
+                :src="getFaviconUrl(tab)"
+                alt=""
+                @error="($event.target as HTMLImageElement).style.display = 'none'"
+              />
+              <span v-else class="g">{{ fallbackGlyph(tab.url, tab.title) }}</span>
+            </span>
+            <span class="ttitle">{{ tab.title }}</span>
 
-          <!-- Pro-mode micro-reading: this tab's integrated loudness + LRA.
-               Low-contrast mono so it sits behind the primary gain readout. -->
-          <span v-if="professional && formatMicro(tab)" class="micro">{{ formatMicro(tab) }}</span>
-        </button>
+            <!-- No aria-live here: this readout churns at the ~10 Hz balance
+                 rate and a live region on it floods screen-reader announcement
+                 queues; the row label + tooltip already convey the state. -->
+            <span v-if="globalEnabled && tab.siteDisabled" class="gain muted">{{
+              t('siteRules.siteDisabledBadge')
+            }}</span>
+            <span
+              v-else-if="globalEnabled && tab.balanceEnabled && !isAnalyzing(tab)"
+              :class="gainClass(tab.appliedGainDb)"
+            >
+              {{ formatGain(tab.appliedGainDb) }}
+            </span>
+            <!-- "Analyzing" indicator: takes over the gain-readout slot while the
+                 worklet gathers LUFS samples. No extra row, zero added height. -->
+            <span
+              v-else-if="globalEnabled && tab.balanceEnabled && isAnalyzing(tab)"
+              class="analyzing"
+            >
+              <span class="status-dot"></span>
+              <span class="analyzing-text">{{ t('tabs.status.collecting') }}</span>
+            </span>
+            <span v-else-if="globalEnabled && !tab.balanceEnabled" class="gain muted">{{
+              t('tabs.balance.bypass')
+            }}</span>
+            <span v-else class="gain muted">{{ t('tabs.balance.dash') }}</span>
+
+            <!-- Pro-mode micro-reading: this tab's integrated loudness + LRA.
+                 Low-contrast mono so it sits behind the primary gain readout. -->
+            <span v-if="professional && formatMicro(tab)" class="micro">{{
+              formatMicro(tab)
+            }}</span>
+          </button>
+
+          <button
+            v-if="tab.hostname"
+            type="button"
+            class="site-btn"
+            :class="{ excluded: tab.siteDisabled }"
+            :aria-label="siteActionTitle(tab)"
+            :title="siteActionTitle(tab)"
+            @click.stop="handleToggleSiteRule(tab.hostname)"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M5.6 5.6l12.8 12.8" />
+            </svg>
+          </button>
+        </div>
       </div>
     </TransitionGroup>
   </div>
@@ -216,14 +267,21 @@ const globalEnabled = computed(() => tabsStore.isAutoBalancing)
   flex-direction: column;
 }
 
+.tab-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 -6px;
+}
+
 /* Whole-row button: clicking anywhere toggles this tab's balance. */
 .tab {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 11px;
-  width: 100%;
   padding: 11px 6px;
-  margin: 0 -6px;
   border-radius: 0;
   background: none;
   border: 0;
@@ -234,6 +292,40 @@ const globalEnabled = computed(() => tabsStore.isAutoBalancing)
   transition:
     background 0.16s,
     opacity 0.2s;
+}
+
+.site-btn {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 0;
+  color: var(--faint);
+  cursor: pointer;
+  opacity: 0.45;
+  transition:
+    opacity 0.15s,
+    color 0.15s,
+    border-color 0.15s;
+}
+
+.tab-row:hover .site-btn,
+.site-btn:focus-visible,
+.site-btn.excluded {
+  opacity: 1;
+}
+
+.site-btn:hover {
+  color: var(--fg);
+  border-color: var(--hair);
+}
+
+.site-btn.excluded {
+  color: oklch(72% 0.16 30);
+  border-color: oklch(45% 0.12 30);
 }
 
 .tab:hover {

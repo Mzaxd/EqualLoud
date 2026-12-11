@@ -8,14 +8,9 @@ import pkg from './package.json'
 
 export default defineManifest({
   manifest_version: 3,
-  name: 'EqualLoud',
-  // Stays under the CWS 132-char limit. The privacy clause is intentional:
-  // EqualLoud's `host_permissions: <all_urls>` is a sensitive permission, and
-  // reviewers skim the description for a data-handling statement. Front-loading
-  // "100% on-device, nothing uploaded" short-circuits the most common reason a
-  // loudness extension gets bounced or sent to a slower review queue.
-  description:
-    'Automatically balance loudness across every audio/video tab. 100% on-device: no data is collected, uploaded, or tracked.',
+  name: '__MSG_extName__',
+  // Localised ASO title & privacy-first description (all under CWS limits).
+  description: '__MSG_extDescription__',
   // Read from package.json directly rather than relying on the
   // `npm_package_version` env var that npm/pnpm inject only when the script is
   // launched through the package manager. A bare `vite build` (e.g. from an
@@ -74,12 +69,26 @@ export default defineManifest({
   content_security_policy: {
     extension_pages: "script-src 'self'; object-src 'self'; frame-src 'none'",
   },
+  commands: {
+    'toggle-global-balance': {
+      suggested_key: {
+        default: 'Alt+Shift+E',
+      },
+      description: '__MSG_commands_toggleGlobal__',
+    },
+    'toggle-current-tab-bypass': {
+      suggested_key: {
+        default: 'Alt+Shift+B',
+      },
+      description: '__MSG_commands_toggleTab__',
+    },
+  },
   content_scripts: [
     {
       matches: ['<all_urls>'],
       js: ['src/content/index.ts'],
       run_at: 'document_idle',
-      all_frames: false,
+      all_frames: true,
     },
   ],
   // The LUFS AudioWorklet module is fetched at runtime by the content script via

@@ -11,23 +11,47 @@ import { BOOST_REPORT_HZ, BOOST_REPORT_MS, LUFS_REPORT_HZ } from '@/audio/config
 import type { SwToContentMessage } from '@/messages/protocol'
 
 import { attachAudioGraph, ensureContextAndUpgrade } from './audio-graph'
-import { patchHistoryApi } from './history-patch'
-import { MediaManager } from './media-manager'
+import { MediaManager, queryAllMediaElements } from './media-manager'
 import { notifySw, onSwMessage } from './messenger'
 
 // --- early exit: no media, no work ------------------------------------------------
-if (document.querySelector('video, audio')) {
+function hasAnyMedia(): boolean {
+  return queryAllMediaElements(document).length > 0
+}
+
+function mutationMayIntroduceMedia(mutations: readonly MutationRecord[]): boolean {
+  for (let i = 0; i < mutations.length; i++) {
+    const added = mutations[i]!.addedNodes
+    for (let j = 0; j < added.length; j++) {
+      const node = added[j]!
+      if (node.nodeType !== Node.ELEMENT_NODE) continue
+      const el = node as Element
+      const tag = el.tagName
+      if (tag === 'VIDEO' || tag === 'AUDIO') return true
+      // Container elements or custom elements (potential Shadow DOM players)
+      if (el.childElementCount > 0 || el.shadowRoot !== null) return true
+    }
+  }
+  return false
+}
+
+if (hasAnyMedia()) {
   startEqualLoud()
 } else {
   // The page might add media later (SPA, lazy player, scroll-triggered embed).
-  // Watch the DOM indefinitely: a MutationObserver that fires on no mutations
-  // is essentially free, and tearing down after a fixed timeout (the old 60s)
-  // meant lazy players appearing later were never attached for the tab's life.
-  const probe = new MutationObserver(() => {
-    if (document.querySelector('video, audio')) {
-      probe.disconnect()
-      startEqualLoud()
-    }
+  // Filter addedNodes first and throttle full scans to 250 ms so heavy non-media
+  // SPAs (GitHub, Notion, Gmail) don't run full-tree queries on every DOM tick.
+  let probeTimer: number | null = null
+  const probe = new MutationObserver((mutations) => {
+    if (!mutationMayIntroduceMedia(mutations)) return
+    if (probeTimer !== null) return
+    probeTimer = window.setTimeout(() => {
+      probeTimer = null
+      if (hasAnyMedia()) {
+        probe.disconnect()
+        startEqualLoud()
+      }
+    }, 250)
   })
   probe.observe(document.documentElement, { childList: true, subtree: true })
 }
@@ -222,10 +246,20 @@ function startEqualLoud(): void {
     ensureContextAndUpgrade()
   }, 0)
 
-  // SPA navigation: re-scan on URL changes (YouTube, etc.).
+  // SPA navigation: re-scan on URL changes (YouTube, Reddit, etc.).
+  // Use Chrome's native Navigation API (works across ISOLATED/MAIN worlds,
+  // unlike monkey-patching history.pushState in an isolated content script).
   const onNav = () => manager.rescan()
   window.addEventListener('popstate', onNav)
-  const restoreHistory = patchHistoryApi(onNav)
+  const nav = (
+    window as Window & {
+      navigation?: {
+        addEventListener: (type: string, cb: () => void) => void
+        removeEventListener: (type: string, cb: () => void) => void
+      }
+    }
+  ).navigation
+  nav?.addEventListener('navigatesuccess', onNav)
 
   // Autoplay policy: the shared AudioContext can only become `running` inside a
   // user-gesture handler, and until it does the media elements stay on the lazy
@@ -260,11 +294,11 @@ function startEqualLoud(): void {
     }
     off()
     window.removeEventListener('popstate', onNav)
+    nav?.removeEventListener('navigatesuccess', onNav)
     window.removeEventListener('pointerdown', handshake)
     window.removeEventListener('keydown', handshake)
     document.removeEventListener('play', onMediaPlay, { capture: true } as EventListenerOptions)
     window.removeEventListener('pagehide', onPageHide)
-    restoreHistory()
     notifySw({ type: 'TAB_UNLOAD', tabId: TAB_ID_SENTINEL })
     manager.stop()
     // A bfcache restore will replay this heap without re-running the script;

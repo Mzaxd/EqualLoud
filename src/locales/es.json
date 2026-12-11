@@ -1,0 +1,8 @@
+{
+  "extName": "EqualLoud — Normalizador Automático de Volumen",
+  "extDescription": "Equilibra automáticamente el volumen en todas las pestañas de audio y vídeo. 100 % local: sin recopilación ni envío de datos.",
+  "commands": {
+    "toggleGlobal": "Activar o desactivar el equilibrio global",
+    "toggleTab": "Alternar bypass (A/B) en la pestaña actual"
+  }
+}

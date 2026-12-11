@@ -8,6 +8,8 @@ import {
   type LimiterSettings,
   type LogEntry,
   type Settings,
+  type SiteRule,
+  type SiteRuleMode,
   type TabState,
   type UserPreset,
 } from '@/messages/protocol'
@@ -57,8 +59,12 @@ export const useTabsStore = defineStore('tabs', () => {
     maxCutDb: PRO_MAX_CUT_DB,
     responseSpeed: 'normal',
     strengthPct: 100,
+    nightMode: false,
   })
   const presets = ref<UserPreset[]>(FACTORY_PRESETS.map((p) => ({ ...p })))
+  const siteRuleMode = ref<SiteRuleMode>('blacklist')
+  const siteRules = ref<SiteRule[]>([])
+  const showReviewNudge = ref(false)
   // Fallback defaults mirror DEFAULT_LIMITER_SETTINGS (config.ts). The SW
   // overrides these via the first STATE_PUSH, but they must match so the brief
   // pre-push paint isn't wrong (2.0 lowered the ceiling default −2 → −1 dBTP).
@@ -87,6 +93,7 @@ export const useTabsStore = defineStore('tabs', () => {
   const targetLufs = computed(() => settings.value.targetLufs)
   const maxBoostDb = computed(() => settings.value.maxBoostDb)
   const maxCutDb = computed(() => settings.value.maxCutDb)
+  const isNightMode = computed(() => settings.value.nightMode)
 
   const isLimiterEnabled = computed(() => limiter.value.enabled)
   const limiterThreshold = computed(() => limiter.value.thresholdDb)
@@ -109,6 +116,9 @@ export const useTabsStore = defineStore('tabs', () => {
         settings?: Settings
         limiter?: LimiterSettings
         presets?: UserPreset[]
+        siteRuleMode?: SiteRuleMode
+        siteRules?: SiteRule[]
+        showReviewNudge?: boolean
       }
       // Use hasOwnProperty checks rather than truthiness so a legitimate empty
       // array / 0 / null field is applied instead of skipped.
@@ -116,6 +126,11 @@ export const useTabsStore = defineStore('tabs', () => {
       if ('settings' in r && r.settings) settings.value = r.settings
       if ('limiter' in r && r.limiter) limiter.value = r.limiter
       if ('presets' in r && Array.isArray(r.presets)) presets.value = r.presets
+      if ('siteRuleMode' in r && r.siteRuleMode) siteRuleMode.value = r.siteRuleMode
+      if ('siteRules' in r && Array.isArray(r.siteRules)) siteRules.value = r.siteRules
+      if ('showReviewNudge' in r && typeof r.showReviewNudge === 'boolean') {
+        showReviewNudge.value = r.showReviewNudge
+      }
       // A resolved GET_STATE proves the SW is alive — reset the reconnect
       // backoff here (not on every connect attempt, see startConnection).
       reconnectDelayMs = 100
@@ -268,6 +283,83 @@ export const useTabsStore = defineStore('tabs', () => {
     }
   }
 
+  // --- per-site rules, night mode & review nudge (2.3) ---------------------------
+
+  async function setSiteRuleMode(mode: SiteRuleMode): Promise<boolean> {
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: 'SET_SITE_RULE_MODE',
+        mode,
+      })) as { siteRuleMode?: SiteRuleMode; siteRules?: SiteRule[] }
+      if (resp.siteRuleMode) siteRuleMode.value = resp.siteRuleMode
+      if (Array.isArray(resp.siteRules)) siteRules.value = resp.siteRules
+      return true
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Failed'
+      return false
+    }
+  }
+
+  async function toggleSiteRule(hostname: string): Promise<boolean> {
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: 'TOGGLE_SITE_RULE',
+        hostname,
+      })) as { siteRuleMode?: SiteRuleMode; siteRules?: SiteRule[] }
+      if (resp.siteRuleMode) siteRuleMode.value = resp.siteRuleMode
+      if (Array.isArray(resp.siteRules)) siteRules.value = resp.siteRules
+      return true
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Failed'
+      return false
+    }
+  }
+
+  async function saveSiteRules(rules: SiteRule[]): Promise<boolean> {
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: 'SET_SITE_RULES',
+        rules,
+      })) as { siteRuleMode?: SiteRuleMode; siteRules?: SiteRule[] }
+      if (resp.siteRuleMode) siteRuleMode.value = resp.siteRuleMode
+      if (Array.isArray(resp.siteRules)) siteRules.value = resp.siteRules
+      return true
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Failed'
+      return false
+    }
+  }
+
+  async function setNightMode(enabled: boolean): Promise<boolean> {
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: 'SET_NIGHT_MODE',
+        enabled,
+      })) as { settings?: Settings }
+      if (resp.settings) settings.value = resp.settings
+      return true
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Failed'
+      return false
+    }
+  }
+
+  async function toggleNightMode(): Promise<void> {
+    const next = !settings.value.nightMode
+    settings.value = { ...settings.value, nightMode: next }
+    const ok = await setNightMode(next)
+    if (!ok) settings.value = { ...settings.value, nightMode: !next }
+  }
+
+  async function dismissReviewNudge(): Promise<void> {
+    showReviewNudge.value = false
+    try {
+      await chrome.runtime.sendMessage({ type: 'DISMISS_REVIEW_NUDGE' })
+    } catch {
+      /* best-effort */
+    }
+  }
+
   function clearError(): void {
     error.value = null
   }
@@ -318,11 +410,17 @@ export const useTabsStore = defineStore('tabs', () => {
     settings?: Settings
     limiter?: LimiterSettings
     presets?: UserPreset[]
+    siteRuleMode?: SiteRuleMode
+    siteRules?: SiteRule[]
+    showReviewNudge?: boolean
   }): void {
     if (s.tabs) tabs.value = s.tabs
     if (s.settings) settings.value = s.settings
     if (s.limiter) limiter.value = s.limiter
     if (Array.isArray(s.presets)) presets.value = s.presets
+    if (s.siteRuleMode) siteRuleMode.value = s.siteRuleMode
+    if (Array.isArray(s.siteRules)) siteRules.value = s.siteRules
+    if (typeof s.showReviewNudge === 'boolean') showReviewNudge.value = s.showReviewNudge
   }
 
   function startConnection(): void {
@@ -338,6 +436,9 @@ export const useTabsStore = defineStore('tabs', () => {
         settings?: Settings
         limiter?: LimiterSettings
         presets?: UserPreset[]
+        siteRuleMode?: SiteRuleMode
+        siteRules?: SiteRule[]
+        showReviewNudge?: boolean
       }
       if (m.type !== 'STATE_PUSH') return
       applyState({
@@ -345,6 +446,9 @@ export const useTabsStore = defineStore('tabs', () => {
         settings: m.settings,
         limiter: m.limiter,
         presets: m.presets,
+        siteRuleMode: m.siteRuleMode,
+        siteRules: m.siteRules,
+        showReviewNudge: m.showReviewNudge,
       })
       // First pushed snapshot on a (re)connect proves the link is alive.
       // The reset MUST NOT live in startConnection itself: that runs again on
@@ -390,6 +494,9 @@ export const useTabsStore = defineStore('tabs', () => {
     settings,
     limiter,
     presets,
+    siteRuleMode,
+    siteRules,
+    showReviewNudge,
     error,
     // computed
     hasCaptures,
@@ -397,6 +504,7 @@ export const useTabsStore = defineStore('tabs', () => {
     targetLufs,
     maxBoostDb,
     maxCutDb,
+    isNightMode,
     isLimiterEnabled,
     limiterThreshold,
     limiterAttack,
@@ -418,6 +526,12 @@ export const useTabsStore = defineStore('tabs', () => {
     setProSettings,
     savePresets,
     applyPreset,
+    setSiteRuleMode,
+    toggleSiteRule,
+    saveSiteRules,
+    setNightMode,
+    toggleNightMode,
+    dismissReviewNudge,
     startConnection,
     stopConnection,
     clearError,

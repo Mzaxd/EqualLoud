@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { CHROME_WEB_STORE_URL } from '@/audio/config'
 import AutoBalance from '@/components/AutoBalance.vue'
 import Diagnostics from '@/components/Diagnostics.vue'
 import LoudnessAnalysis from '@/components/LoudnessAnalysis.vue'
@@ -72,6 +73,12 @@ function toggleLocale(): void {
   // = true) and the extension stops following the system language afterwards.
   settings.setLocale(locale.value === 'zh_CN' ? 'en' : 'zh_CN')
   locale.value = settings.locale
+}
+
+function openOptions(): void {
+  if (typeof chrome !== 'undefined' && chrome.runtime?.openOptionsPage) {
+    void chrome.runtime.openOptionsPage()
+  }
 }
 
 onMounted(() => {
@@ -146,9 +153,33 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
+
+      <!-- One-time, dismissible review nudge (shown after ≥7 days & ≥10 balanced tabs). -->
+      <div v-if="tabsStore.showReviewNudge" class="review-nudge">
+        <span class="review-text">{{ t('reviewNudge.text') }}</span>
+        <div class="review-actions">
+          <a
+            class="review-link"
+            :href="CHROME_WEB_STORE_URL"
+            target="_blank"
+            rel="noopener noreferrer"
+            @click="tabsStore.dismissReviewNudge()"
+          >
+            {{ t('reviewNudge.cta') }}
+          </a>
+          <button
+            class="review-dismiss"
+            type="button"
+            :aria-label="t('reviewNudge.dismiss')"
+            @click="tabsStore.dismissReviewNudge()"
+          >
+            ×
+          </button>
+        </div>
+      </div>
     </div>
 
-    <!-- Footer: privacy/version/GitHub on the left, language + gear on the right. -->
+    <!-- Footer: privacy/version/GitHub on the left, language + pro + diagnostics + options on the right. -->
     <footer class="foot">
       <span class="pri"
         >EqualLoud · v{{ version }} ·
@@ -187,6 +218,19 @@ onUnmounted(() => {
           @click="toggleDiagnostics"
         >
           {{ t('diagnostics.expand') }}
+        </button>
+        <button
+          class="icon-btn"
+          type="button"
+          :aria-label="t('settings.title')"
+          :title="t('settings.title')"
+          @click="openOptions"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+            <path
+              d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.61l-1.92-3.32a.5.5 0 0 0-.59-.22l-2.39.96a7.3 7.3 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.5.5 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.5.5 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.5.5 0 0 0-.12-.61l-2.01-1.58ZM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2Z"
+            />
+          </svg>
         </button>
       </div>
     </footer>
@@ -437,6 +481,54 @@ button:focus:not(:focus-visible) {
   color: var(--honey);
   border-color: var(--honey-2);
   background: var(--honey-soft);
+}
+
+.review-nudge {
+  margin-top: 16px;
+  padding: 9px 10px;
+  border: 1px solid var(--hair);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.review-text {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.review-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.review-link {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--honey);
+  text-decoration: none;
+}
+
+.review-link:hover {
+  text-decoration: underline;
+}
+
+.review-dismiss {
+  background: none;
+  border: 0;
+  color: var(--faint);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.review-dismiss:hover {
+  color: var(--fg);
 }
 
 @media (prefers-reduced-motion: reduce) {

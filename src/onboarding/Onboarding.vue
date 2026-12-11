@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { useSettingsStore } from '@/stores/settings'
@@ -57,6 +57,98 @@ function toggleLocale(): void {
 // every toggle (a plain primitive captured at setup time froze on the initial
 // language and showed the wrong label after the first switch).
 const langLabel = computed(() => (locale.value === 'zh_CN' ? 'EN' : '中'))
+
+// --- interactive A/B audio demo (100% local Web Audio synthesis) --------------
+type DemoClip = 'loud' | 'quiet' | null
+const activeClip = ref<DemoClip>(null)
+const demoBalanced = ref(true)
+
+let demoCtx: AudioContext | null = null
+let demoGain: GainNode | null = null
+let demoOscs: OscillatorNode[] = []
+let demoStopTimer: number | null = null
+
+function demoTargetGain(clip: 'loud' | 'quiet', balanced: boolean): number {
+  if (balanced) return 0.22 // both clips converge to one comfortable level (~−14 LUFS feel)
+  return clip === 'loud' ? 0.62 : 0.055 // ~21 dB swing when unbalanced
+}
+
+function stopDemo(): void {
+  if (demoStopTimer !== null) {
+    window.clearTimeout(demoStopTimer)
+    demoStopTimer = null
+  }
+  for (const osc of demoOscs) {
+    try {
+      osc.stop()
+      osc.disconnect()
+    } catch {
+      /* already stopped */
+    }
+  }
+  demoOscs = []
+  if (demoGain) {
+    try {
+      demoGain.disconnect()
+    } catch {
+      /* ignore */
+    }
+    demoGain = null
+  }
+  activeClip.value = null
+}
+
+function playDemo(clip: 'loud' | 'quiet'): void {
+  if (activeClip.value === clip) {
+    stopDemo()
+    return
+  }
+  stopDemo()
+  if (typeof AudioContext === 'undefined') return
+  if (!demoCtx || demoCtx.state === 'closed') {
+    demoCtx = new AudioContext()
+  }
+  void demoCtx.resume().catch(() => {})
+
+  const gain = demoCtx.createGain()
+  const now = demoCtx.currentTime
+  const target = demoTargetGain(clip, demoBalanced.value)
+  gain.gain.setValueAtTime(0.0001, now)
+  gain.gain.exponentialRampToValueAtTime(target, now + 0.04)
+  gain.connect(demoCtx.destination)
+  demoGain = gain
+
+  // Synthesize two distinct timbres: bright chord for "loud ad", warm low chord
+  // for "quiet podcast" — 100% offline, zero network assets.
+  const freqs = clip === 'loud' ? [330, 440, 659.25] : [196, 293.66]
+  const type: OscillatorType = clip === 'loud' ? 'triangle' : 'sine'
+  demoOscs = freqs.map((f) => {
+    const osc = demoCtx!.createOscillator()
+    osc.type = type
+    osc.frequency.setValueAtTime(f, now)
+    osc.connect(gain)
+    osc.start(now)
+    return osc
+  })
+  activeClip.value = clip
+  // Auto-stop after 4 seconds so it never drones on forever.
+  demoStopTimer = window.setTimeout(() => stopDemo(), 4000)
+}
+
+function toggleDemoBalance(): void {
+  demoBalanced.value = !demoBalanced.value
+  if (activeClip.value && demoGain && demoCtx) {
+    const target = demoTargetGain(activeClip.value, demoBalanced.value)
+    demoGain.gain.setTargetAtTime(target, demoCtx.currentTime, 0.05)
+  }
+}
+
+onUnmounted(() => {
+  stopDemo()
+  if (demoCtx && demoCtx.state !== 'closed') {
+    void demoCtx.close().catch(() => {})
+  }
+})
 </script>
 
 <template>
@@ -100,6 +192,53 @@ const langLabel = computed(() => (locale.value === 'zh_CN' ? 'EN' : '中'))
         >
           {{ t('onboarding.privacyLink') }} →
         </a>
+
+        <!-- Step 0: interactive local A/B audio demo so new users immediately
+             hear the loudness levelling effect before closing onboarding. -->
+        <div v-if="step === 0" class="demo-box">
+          <div class="demo-head">
+            <span class="demo-title">{{ t('onboarding.demoTitle') }}</span>
+            <button
+              type="button"
+              class="demo-toggle"
+              :class="{ on: demoBalanced }"
+              :aria-pressed="demoBalanced"
+              @click="toggleDemoBalance"
+            >
+              {{ demoBalanced ? t('onboarding.demoOn') : t('onboarding.demoOff') }}
+            </button>
+          </div>
+          <div class="demo-clips">
+            <button
+              type="button"
+              class="demo-clip"
+              :class="{ playing: activeClip === 'loud' }"
+              @click="playDemo('loud')"
+            >
+              <span>{{ t('onboarding.demoLoud') }}</span>
+              <span class="demo-bar">
+                <span
+                  class="demo-fill loud"
+                  :style="{ width: demoBalanced ? '58%' : '96%' }"
+                ></span>
+              </span>
+            </button>
+            <button
+              type="button"
+              class="demo-clip"
+              :class="{ playing: activeClip === 'quiet' }"
+              @click="playDemo('quiet')"
+            >
+              <span>{{ t('onboarding.demoQuiet') }}</span>
+              <span class="demo-bar">
+                <span
+                  class="demo-fill quiet"
+                  :style="{ width: demoBalanced ? '58%' : '18%' }"
+                ></span>
+              </span>
+            </button>
+          </div>
+        </div>
       </section>
 
       <div class="dots">
@@ -239,6 +378,92 @@ const langLabel = computed(() => (locale.value === 'zh_CN' ? 'EN' : '中'))
 
 .privacy:hover {
   color: var(--honey);
+}
+
+.demo-box {
+  width: 100%;
+  max-width: 420px;
+  margin-top: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--hair);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+
+.demo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.demo-title {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.demo-toggle {
+  font: 600 11px / 1 var(--font-mono);
+  padding: 6px 10px;
+  border: 1px solid var(--hair);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.demo-toggle.on {
+  color: var(--honey);
+  border-color: var(--honey);
+  background: var(--honey-soft);
+}
+
+.demo-clips {
+  display: flex;
+  gap: 8px;
+}
+
+.demo-clip {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--hair);
+  background: var(--surface-2);
+  color: var(--fg);
+  font: 500 12px / 1.2 var(--font-ui);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s;
+}
+
+.demo-clip:hover,
+.demo-clip.playing {
+  border-color: var(--honey);
+}
+
+.demo-bar {
+  width: 100%;
+  height: 4px;
+  background: oklch(26% 0.012 52);
+  overflow: hidden;
+}
+
+.demo-fill {
+  display: block;
+  height: 100%;
+  transition: width 0.25s ease;
+}
+
+.demo-fill.loud {
+  background: oklch(68% 0.16 35);
+}
+
+.demo-fill.quiet {
+  background: var(--honey);
 }
 
 /* Step enter animation — a gentle fade so the three screens flow rather than

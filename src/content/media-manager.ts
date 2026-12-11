@@ -104,12 +104,46 @@ export function shouldAttach(el: HTMLMediaElement): boolean {
 }
 
 /**
- * Watches the document for media elements and keeps an {@link AudioGraphHandle}
- * attached to each. Tracks which element is the "primary" one so the content
- * script knows where to read loudness from.
+ * Discover every `<video>` and `<audio>` element under `root`, recursing into
+ * open Shadow DOM trees (e.g. modern Web Component players such as Reddit's
+ * `shreddit-player`). Optionally invokes `onShadowRoot` for each discovered
+ * open shadow root so callers can attach a MutationObserver to it once.
+ */
+export function queryAllMediaElements(
+  root: Document | ShadowRoot = document,
+  onShadowRoot?: (sr: ShadowRoot) => void,
+): HTMLMediaElement[] {
+  const results: HTMLMediaElement[] = []
+  const stack: Array<Document | ShadowRoot> = [root]
+  const visited = new Set<Document | ShadowRoot>([root])
+
+  while (stack.length > 0) {
+    const current = stack.pop()!
+    const media = current.querySelectorAll<HTMLMediaElement>('video, audio')
+    for (let i = 0; i < media.length; i++) {
+      results.push(media[i]!)
+    }
+    const all = current.querySelectorAll('*')
+    for (let i = 0; i < all.length; i++) {
+      const sr = all[i]!.shadowRoot
+      if (sr && !visited.has(sr)) {
+        visited.add(sr)
+        onShadowRoot?.(sr)
+        stack.push(sr)
+      }
+    }
+  }
+  return results
+}
+
+/**
+ * Watches the document (and any open Shadow DOM subtrees) for media elements
+ * and keeps an {@link AudioGraphHandle} attached to each. Tracks which element
+ * is the "primary" one so the content script knows where to read loudness from.
  */
 export class MediaManager {
   private readonly handles = new Map<HTMLMediaElement, AudioGraphHandle>()
+  private readonly observedRoots = new WeakSet<ShadowRoot>()
   private readonly observer: MutationObserver
   private primary: HTMLMediaElement | null = null
   /** Called whenever the primary media element changes (may be null). */
@@ -218,9 +252,18 @@ export class MediaManager {
     return this.handles.get(el)
   }
 
-  /** Re-scan the DOM, attach to new media, detach from gone media, re-pick primary. */
+  /** Re-scan the DOM (and open Shadow DOMs), attach to new media, detach from gone media, re-pick primary. */
   rescan(): void {
-    const elements = Array.from(document.querySelectorAll<HTMLMediaElement>('video, audio'))
+    const elements = queryAllMediaElements(document, (sr) => {
+      if (this.observedRoots.has(sr)) return
+      this.observedRoots.add(sr)
+      this.observer.observe(sr, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['src'],
+      })
+    })
 
     // Detach elements no longer present.
     for (const el of Array.from(this.handles.keys())) {
@@ -242,7 +285,7 @@ export class MediaManager {
     }
 
     // Re-pick primary whenever the candidate set may have changed.
-    if (attached || this.primary === null || !document.contains(this.primary)) {
+    if (attached || this.primary === null || !this.primary.isConnected) {
       this.repickPrimary()
     }
   }

@@ -29,15 +29,22 @@ import {
   STRENGTH_MAX_PCT,
   STRENGTH_MIN_PCT,
 } from '@/audio/config'
-import type { LimiterSettings, Settings, UserPreset } from '@/messages/protocol'
+import type {
+  LimiterSettings,
+  Settings,
+  SiteRule,
+  SiteRuleMode,
+  UserPreset,
+} from '@/messages/protocol'
 import { sanitizePresets } from '@/storage/presets'
+import { normalizeSiteRuleMode, sanitizeSiteRules } from '@/storage/site-rules'
 
 /**
  * The current schema version. Bump this whenever you change the shape of the
- * stored `settings` / `limiter` / `presets` objects, and append a new
- * `migrate_vN_vNplus1` step below.
+ * stored `settings` / `limiter` / `presets` / `siteRules` objects, and append
+ * a new `migrate_vN_vNplus1` step below.
  */
-export const CURRENT_SCHEMA_VERSION = 3
+export const CURRENT_SCHEMA_VERSION = 4
 
 /** What we expect to read back from storage (version-tagged payload). */
 export interface VersionedPayload {
@@ -47,6 +54,10 @@ export interface VersionedPayload {
   limiter?: Partial<LimiterSettings>
   /** Raw (unvalidated) stored preset list — sanitize before use. */
   presets?: unknown
+  /** Per-site rule strategy (added in v4 / 2.3.0). */
+  siteRuleMode?: unknown
+  /** Raw (unvalidated) per-site rule list (added in v4 / 2.3.0). */
+  siteRules?: unknown
 }
 
 export interface MigratedPayload {
@@ -54,6 +65,8 @@ export interface MigratedPayload {
   settings: Settings
   limiter: LimiterSettings
   presets: UserPreset[]
+  siteRuleMode: SiteRuleMode
+  siteRules: SiteRule[]
 }
 
 /**
@@ -75,9 +88,10 @@ function migrate_v0_v1(payload: VersionedPayload): VersionedPayload {
   // NOTE: do NOT set __v here — the migratePayload() loop owns version
   // bookkeeping. Each step only transforms the data shape.
   const out: VersionedPayload = {}
-  // Carry the preset list through untouched (v3 data can pass through this
-  // step when a stored __v is missing/corrupt); sanitize happens in v2→v3.
+  // Carry forward v3/v4 fields untouched if a stored __v was missing/corrupt.
   if ('presets' in payload) out.presets = payload.presets
+  if ('siteRuleMode' in payload) out.siteRuleMode = payload.siteRuleMode
+  if ('siteRules' in payload) out.siteRules = payload.siteRules
 
   // --- settings ---
   const s = payload.settings
@@ -208,13 +222,39 @@ function migrate_v2_v3(payload: VersionedPayload): VersionedPayload {
 }
 
 /**
+ * v3 → v4 (2.3.0): per-site blacklist/whitelist rules and Night Mode overlay.
+ *
+ * - `settings.nightMode` defaults to `false` (valid booleans pass through).
+ * - `siteRuleMode` normalises to `'blacklist'` unless explicitly `'whitelist'`.
+ * - `siteRules` is sanitized (invalid hostnames dropped, deduplicated, capped).
+ */
+function migrate_v3_v4(payload: VersionedPayload): VersionedPayload {
+  const out: VersionedPayload = { ...payload }
+
+  const s = payload.settings
+  if (s) {
+    const picked: Partial<Settings> = { ...s }
+    if (typeof s.nightMode !== 'boolean') {
+      delete picked.nightMode
+    }
+    out.settings = picked
+  }
+
+  out.siteRuleMode = normalizeSiteRuleMode(payload.siteRuleMode)
+  out.siteRules = sanitizeSiteRules(payload.siteRules)
+
+  return out
+}
+
+/**
  * The ordered list of migrations. Index N migrates version N → N+1.
- * To add v3 → v4: append `{ from: 3, migrate: migrate_v3_v4 }` here.
+ * To add v4 → v5: append `{ from: 4, migrate: migrate_v4_v5 }` here.
  */
 const MIGRATIONS: { from: number; migrate: (p: VersionedPayload) => VersionedPayload }[] = [
   { from: 0, migrate: migrate_v0_v1 },
   { from: 1, migrate: migrate_v1_v2 },
   { from: 2, migrate: migrate_v2_v3 },
+  { from: 3, migrate: migrate_v3_v4 },
 ]
 
 /**
@@ -260,5 +300,7 @@ export function hydratePayload(
     presets: Array.isArray(migrated.presets)
       ? sanitizePresets(migrated.presets)
       : FACTORY_PRESETS.map((p) => ({ ...p })),
+    siteRuleMode: normalizeSiteRuleMode(migrated.siteRuleMode),
+    siteRules: sanitizeSiteRules(migrated.siteRules),
   }
 }

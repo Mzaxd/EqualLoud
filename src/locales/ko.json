@@ -1,0 +1,8 @@
+{
+  "extName": "EqualLoud — 자동 볼륨 정규화 & 탭 간 음량 균일화",
+  "extDescription": "모든 오디오/비디오 탭의 음량을 자동으로 균일하게 맞춥니다. 100% 로컬 처리로 데이터를 수집하거나 전송하지 않습니다.",
+  "commands": {
+    "toggleGlobal": "전체 음량 균형 켜기/끄기",
+    "toggleTab": "현재 탭 A/B 바이패스 전환"
+  }
+}

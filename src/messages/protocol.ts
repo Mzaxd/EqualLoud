@@ -85,6 +85,23 @@ export interface Settings {
    * convergence (pre-2.1 behaviour).
    */
   strengthPct: number
+  /**
+   * Night Mode overlay (2.3): when true, applies NIGHT_MODE_PROFILE (fast
+   * response, −18 LUFS target, strong cut, +18 dB boost) without mutating the
+   * user's saved target/preset/Pro settings. Turning it off restores them.
+   */
+  nightMode: boolean
+}
+
+/** Per-site rule strategy (2.3): exclude listed sites, or only balance listed sites. */
+export type SiteRuleMode = 'blacklist' | 'whitelist'
+
+/** One normalised domain entry in the per-site rules list (2.3). */
+export interface SiteRule {
+  /** Canonical lowercase hostname without `www.` (e.g. `music.163.com`). */
+  hostname: string
+  /** Optional per-site target LUFS override (reserved for future per-site tuning). */
+  targetLufs?: number
 }
 
 /**
@@ -160,6 +177,13 @@ export interface TabState {
    * Default `true`; held in SW memory only (reset on SW restart).
    */
   balanceEnabled: boolean
+  /** Normalised hostname derived from `url` (e.g. `youtube.com`), if http(s). */
+  hostname?: string
+  /**
+   * True when this tab is bypassed by a persistent per-site rule (blacklist
+   * match or missing from whitelist). Distinct from temporary `balanceEnabled`.
+   */
+  siteDisabled?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -271,6 +295,33 @@ export interface GetStateResponse {
   settings: Settings
   limiter: LimiterSettings
   presets: UserPreset[]
+  siteRuleMode: SiteRuleMode
+  siteRules: SiteRule[]
+  showReviewNudge?: boolean
+}
+
+export interface SetSiteRuleModeRequest {
+  type: 'SET_SITE_RULE_MODE'
+  mode: SiteRuleMode
+}
+export interface ToggleSiteRuleRequest {
+  type: 'TOGGLE_SITE_RULE'
+  hostname: string
+}
+export interface SetSiteRulesRequest {
+  type: 'SET_SITE_RULES'
+  rules: SiteRule[]
+}
+export interface SetNightModeRequest {
+  type: 'SET_NIGHT_MODE'
+  enabled: boolean
+}
+export interface DismissReviewNudgeRequest {
+  type: 'DISMISS_REVIEW_NUDGE'
+}
+export interface SiteRulesResponse {
+  siteRuleMode: SiteRuleMode
+  siteRules: SiteRule[]
 }
 
 export interface SetTargetLufsRequest {
@@ -339,6 +390,11 @@ export type PopupToSwRequest =
   | SetProSettingsRequest
   | ApplyPresetRequest
   | SetPresetsRequest
+  | SetSiteRuleModeRequest
+  | ToggleSiteRuleRequest
+  | SetSiteRulesRequest
+  | SetNightModeRequest
+  | DismissReviewNudgeRequest
   | GetLogsRequest
   | ClearLogsRequest
 
@@ -359,6 +415,9 @@ export interface StatePushMessage {
   settings: Settings
   limiter: LimiterSettings
   presets: UserPreset[]
+  siteRuleMode: SiteRuleMode
+  siteRules: SiteRule[]
+  showReviewNudge?: boolean
 }
 
 /** Name of the popup ↔ SW long-lived Port (see background.ts onConnect). */

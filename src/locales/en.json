@@ -1,4 +1,10 @@
 {
+  "extName": "EqualLoud — Auto Volume Normalizer & Loudness Equalizer",
+  "extDescription": "Automatically balance loudness across every audio/video tab. 100% on-device: no data is collected, uploaded, or tracked.",
+  "commands": {
+    "toggleGlobal": "Toggle global loudness balancing",
+    "toggleTab": "Toggle A/B bypass for current tab"
+  },
   "popup": {
     "title": "EqualLoud",
     "power": "Toggle loudness balancing",
@@ -120,7 +126,12 @@
     "next": "Next",
     "back": "Back",
     "goToStep": "Go to step {n}",
-    "privacyLink": "Privacy policy"
+    "privacyLink": "Privacy policy",
+    "demoTitle": "Try it now (100% local audio)",
+    "demoOn": "EqualLoud: ON",
+    "demoOff": "EqualLoud: OFF",
+    "demoLoud": "Loud Ad (−6 LUFS)",
+    "demoQuiet": "Quiet Podcast (−26 LUFS)"
   },
   "options": {
     "title": "EqualLoud · Settings",
@@ -196,5 +207,36 @@
     "defaultName": "Preset {n}",
     "notePlaceholder": "Note (shown in the ? bubble)",
     "noteEmpty": "No note yet — use the gear to add one."
+  },
+  "siteRules": {
+    "title": "Site rules",
+    "modeLabel": "Site rule mode",
+    "modeBlacklist": "All sites except listed",
+    "modeWhitelist": "Only listed sites",
+    "blacklistHint": "EqualLoud runs automatically everywhere except the domains below.",
+    "whitelistHint": "EqualLoud only balances audio on the domains below; all other sites pass through untouched.",
+    "placeholder": "e.g. music.163.com or spotify.com",
+    "add": "Add",
+    "remove": "Remove",
+    "invalidDomain": "Enter a valid domain or http(s) URL.",
+    "duplicateDomain": "This domain is already in the list.",
+    "emptyBlacklist": "No excluded sites — balancing is active on every website.",
+    "emptyWhitelist": "No allowed sites yet — add a domain above to enable balancing.",
+    "siteDisabledBadge": "SITE OFF",
+    "disableSite": "Always exclude {host}",
+    "reEnableSite": "Re-enable {host}",
+    "allowSite": "Allow {host}",
+    "disallowSite": "Remove {host} from allowed sites"
+  },
+  "nightMode": {
+    "label": "Night Mode",
+    "tip": "Tames loud ads and explosions while lifting quiet dialogue (−18 LUFS, fast response). Turning it off restores your previous settings.",
+    "on": "−18 LUFS · Fast",
+    "off": "OFF"
+  },
+  "reviewNudge": {
+    "text": "Enjoying EqualLoud?",
+    "cta": "Rate or give feedback",
+    "dismiss": "Dismiss"
   }
 }

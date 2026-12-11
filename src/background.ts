@@ -29,11 +29,15 @@ import {
   FACTORY_PRESETS,
   MAX_TARGET_LUFS,
   MIN_TARGET_LUFS,
+  NIGHT_MODE_PROFILE,
   normalizeResponseSpeed,
   PRO_MAX_CUT_DB,
   RESPONSE_TIERS,
+  REVIEW_NUDGE_MIN_DAYS,
+  REVIEW_NUDGE_MIN_TABS,
   STRENGTH_MAX_PCT,
   STRENGTH_MIN_PCT,
+  UNINSTALL_SURVEY_URL,
 } from '@/audio/config'
 import {
   isNotification,
@@ -41,11 +45,19 @@ import {
   type IncomingMessage,
   type LimiterSettings,
   type Settings,
+  type SiteRule,
+  type SiteRuleMode,
   type TabState,
   type UserPreset,
 } from '@/messages/protocol'
 import { CURRENT_SCHEMA_VERSION, hydratePayload } from '@/storage/migrate'
 import { sanitizePresets } from '@/storage/presets'
+import {
+  isSiteBalanced,
+  normalizeSiteRuleMode,
+  sanitizeSiteRules,
+  toggleSiteRuleList,
+} from '@/storage/site-rules'
 import { clearLogs, createLogger, getRecentLogs, loadLogs } from '@/utils/logger'
 
 const log = createLogger('sw')
@@ -55,6 +67,24 @@ const log = createLogger('sw')
 // ---------------------------------------------------------------------------
 
 const tabs = new Map<number, TabState>()
+
+/**
+ * Per-tab multi-frame measurement registry (v2.3.0, required by `all_frames: true`).
+ * Each tab may host a top frame (frameId 0) and one or more embedded player
+ * iframes (frameId > 0). Tracking readings per frame prevents an idle main
+ * frame from clobbering an active iframe's LUFS, and prevents an ad iframe's
+ * `TAB_UNLOAD` from evicting the entire tab row.
+ */
+interface FrameReading {
+  shortTerm: number
+  blockCount: number
+  momentary: number
+  integrated: number
+  truePeakDb: number
+  lra: number
+  updatedAt: number
+}
+const tabFrames = new Map<number, Map<number, FrameReading>>()
 
 let settings: Settings = {
   enabled: true,
@@ -71,12 +101,56 @@ let settings: Settings = {
   // constants and full correction.
   responseSpeed: 'normal',
   strengthPct: 100,
+  nightMode: false,
 }
 
 let limiter: LimiterSettings = { ...DEFAULT_LIMITER_SETTINGS }
 
 /** The user-owned preset list (seeded with the factory presets on load). */
 let presets: UserPreset[] = FACTORY_PRESETS.map((p) => ({ ...p }))
+
+/** Per-site rule strategy + domain list (2.3). */
+let siteRuleMode: SiteRuleMode = 'blacklist'
+let siteRules: SiteRule[] = []
+
+/** Local-only review nudge bookkeeping (zero telemetry). */
+interface ReviewNudgeState {
+  installedAt: number
+  balancedCount: number
+  dismissed: boolean
+}
+let reviewNudge: ReviewNudgeState = {
+  installedAt: Date.now(),
+  balancedCount: 0,
+  dismissed: false,
+}
+const seenBalancedTabs = new Set<number>()
+
+function shouldShowReviewNudge(): boolean {
+  if (reviewNudge.dismissed) return false
+  const ageDays = (Date.now() - reviewNudge.installedAt) / (1000 * 60 * 60 * 24)
+  return ageDays >= REVIEW_NUDGE_MIN_DAYS && reviewNudge.balancedCount >= REVIEW_NUDGE_MIN_TABS
+}
+
+/** Active balancing parameters, applying the Night Mode overlay when enabled. */
+function getEffectiveBalanceConfig() {
+  if (settings.nightMode) {
+    return {
+      targetLufs: NIGHT_MODE_PROFILE.targetLufs,
+      maxBoostDb: NIGHT_MODE_PROFILE.maxBoostDb,
+      maxCutDb: NIGHT_MODE_PROFILE.maxCutDb,
+      responseSpeed: NIGHT_MODE_PROFILE.responseSpeed,
+      strengthPct: NIGHT_MODE_PROFILE.strengthPct,
+    }
+  }
+  return {
+    targetLufs: settings.targetLufs,
+    maxBoostDb: settings.maxBoostDb,
+    maxCutDb: settings.maxCutDb,
+    responseSpeed: settings.responseSpeed,
+    strengthPct: settings.strengthPct,
+  }
+}
 
 /** Epoch ms of the last balance run; throttle per BALANCE_THROTTLE_MS. */
 let lastBalanceMs = 0
@@ -103,6 +177,9 @@ function pushStateToPopups(): void {
     settings,
     limiter,
     presets,
+    siteRuleMode,
+    siteRules,
+    showReviewNudge: shouldShowReviewNudge(),
   }
   for (const port of popupPorts) {
     try {
@@ -144,19 +221,49 @@ let logsLoaded: Promise<void> = loadLogs()
  * the old per-field type validation + ratio clamp now live.
  */
 async function loadSettings(): Promise<void> {
-  const result = await chrome.storage.local.get(['settings', 'limiter', 'presets', '__v'])
+  const result = await chrome.storage.local.get([
+    'settings',
+    'limiter',
+    'presets',
+    'siteRuleMode',
+    'siteRules',
+    'reviewNudge',
+    '__v',
+  ])
   const hydrated = hydratePayload(
     {
       __v: result.__v as number | undefined,
       settings: result.settings as Partial<Settings> | undefined,
       limiter: result.limiter as Partial<LimiterSettings> | undefined,
       presets: result.presets as unknown,
+      siteRuleMode: result.siteRuleMode as unknown,
+      siteRules: result.siteRules as unknown,
     },
     settings,
   )
   settings = hydrated.settings
   limiter = hydrated.limiter
   presets = hydrated.presets
+  siteRuleMode = hydrated.siteRuleMode
+  siteRules = hydrated.siteRules
+
+  const rawNudge = result.reviewNudge as Partial<ReviewNudgeState> | undefined
+  if (rawNudge && typeof rawNudge === 'object') {
+    reviewNudge = {
+      installedAt:
+        typeof rawNudge.installedAt === 'number' && Number.isFinite(rawNudge.installedAt)
+          ? rawNudge.installedAt
+          : Date.now(),
+      balancedCount:
+        typeof rawNudge.balancedCount === 'number' && Number.isFinite(rawNudge.balancedCount)
+          ? Math.max(0, Math.floor(rawNudge.balancedCount))
+          : 0,
+      dismissed: Boolean(rawNudge.dismissed),
+    }
+  } else {
+    reviewNudge = { installedAt: Date.now(), balancedCount: 0, dismissed: false }
+  }
+
   // Persist the newly-migrated payload alongside the version tag so subsequent
   // cold starts skip the migration chain WITHOUT reloading unmigrated legacy
   // data (writing only `__v` would leave stale fields like ratio=30 or
@@ -167,6 +274,8 @@ async function loadSettings(): Promise<void> {
       settings: hydrated.settings,
       limiter: hydrated.limiter,
       presets: hydrated.presets,
+      siteRuleMode: hydrated.siteRuleMode,
+      siteRules: hydrated.siteRules,
     })
   }
 }
@@ -183,9 +292,53 @@ async function persistPresets(): Promise<void> {
   await chrome.storage.local.set({ presets, __v: CURRENT_SCHEMA_VERSION })
 }
 
+async function persistSiteRules(): Promise<void> {
+  await chrome.storage.local.set({ siteRuleMode, siteRules, __v: CURRENT_SCHEMA_VERSION })
+}
+
+async function persistReviewNudge(): Promise<void> {
+  await chrome.storage.local.set({ reviewNudge })
+}
+
 // ---------------------------------------------------------------------------
 // Tab state helpers
 // ---------------------------------------------------------------------------
+
+function refreshTabSiteStatus(tab: TabState): void {
+  const verdict = isSiteBalanced(tab.url, siteRuleMode, siteRules)
+  tab.hostname = verdict.hostname ?? undefined
+  tab.siteDisabled = !verdict.allowed
+}
+
+function syncTabMetricsFromFrames(tabId: number): void {
+  const tab = tabs.get(tabId)
+  const frames = tabFrames.get(tabId)
+  if (!tab || !frames || frames.size === 0) return
+
+  let best: FrameReading | null = null
+  for (const reading of frames.values()) {
+    if (!best) {
+      best = reading
+      continue
+    }
+    const rFinite = Number.isFinite(reading.shortTerm)
+    const bFinite = Number.isFinite(best.shortTerm)
+    if (rFinite && !bFinite) {
+      best = reading
+    } else if (rFinite && bFinite) {
+      if (reading.shortTerm > best.shortTerm) best = reading
+    } else if (reading.updatedAt > best.updatedAt) {
+      best = reading
+    }
+  }
+  if (!best) return
+  tab.shortTerm = best.shortTerm
+  tab.blockCount = best.blockCount
+  tab.momentary = best.momentary
+  tab.integrated = best.integrated
+  tab.truePeakDb = best.truePeakDb
+  tab.lra = best.lra
+}
 
 function ensureTab(
   tabId: number,
@@ -219,17 +372,20 @@ function ensureTab(
       maxGainDb: DEFAULT_MAX_GAIN_DB,
       balanceEnabled: true,
     }
+    refreshTabSiteStatus(tab)
     tabs.set(tabId, tab)
   } else {
-    tab.title = title
-    tab.url = url
+    if (title) tab.title = title
+    if (url) tab.url = url
     tab.isCapturing = true
+    refreshTabSiteStatus(tab)
   }
   return tab
 }
 
 function removeTab(tabId: number): void {
   tabs.delete(tabId)
+  tabFrames.delete(tabId)
   // Keep the strike counter from leaking entries for tabs we already dropped.
   pingFailures.delete(tabId)
 }
@@ -243,37 +399,49 @@ async function balanceOnce(): Promise<void> {
   if (!settings.enabled) return
   if (tabs.size === 0) return
 
-  // Partition tabs: balanced ones feed the decision; bypassed ones get unity.
-  // Bypass is purely a SW-level concept — the content script just receives
-  // SET_GAIN 0 and passes audio through, exactly like the global-off path.
-  // LUFS measurement keeps running for bypassed tabs so re-enabling snaps to
-  // the right gain without a cold start.
+  const eff = getEffectiveBalanceConfig()
+
+  // Partition tabs: balanced ones feed the decision; bypassed (manual A/B or
+  // persistent per-site rule) get unity. LUFS measurement keeps running so
+  // re-enabling snaps to the right gain without a cold start.
   const inputs: BalanceableTab[] = []
+  const perSiteOverrideTabs: Array<{ tab: BalanceableTab; targetLufs: number }> = []
   const bypassed: number[] = []
   for (const t of tabs.values()) {
-    if (!t.balanceEnabled) {
+    const verdict = isSiteBalanced(t.url, siteRuleMode, siteRules)
+    t.hostname = verdict.hostname ?? undefined
+    t.siteDisabled = !verdict.allowed
+
+    if (!t.balanceEnabled || t.siteDisabled) {
       bypassed.push(t.tabId)
       continue
     }
-    inputs.push({
+    const item: BalanceableTab = {
       tabId: t.tabId,
       isCapturing: t.isCapturing,
       shortTerm: t.shortTerm,
       blockCount: t.blockCount,
-      // Per-tab ceiling (hard bound since 1.0) further capped by the user's
-      // Pro "max boost" — the tab bound stays as a defence against a corrupt
-      // setting ever unbounding the boost.
-      maxGainDb: Math.min(t.maxGainDb, settings.maxBoostDb),
-    })
+      // Per-tab ceiling (hard bound since 1.0) further capped by the effective
+      // boost ceiling — the tab bound stays as a defence against corrupt state.
+      maxGainDb: Math.min(t.maxGainDb, eff.maxBoostDb),
+    }
+    if (!settings.nightMode && verdict.matchedRule?.targetLufs !== undefined) {
+      perSiteOverrideTabs.push({ tab: item, targetLufs: verdict.matchedRule.targetLufs })
+    } else {
+      inputs.push(item)
+    }
   }
 
-  const decisions = computeBalanceGains(inputs, settings.targetLufs, {
+  const commonParams = {
     ...DEFAULT_BALANCE_PARAMS,
-    // User "max cut" (positive magnitude) becomes the decision floor; the
-    // strength percentage softens every correction before the caps bound it.
-    minGainDb: -settings.maxCutDb,
-    strength: settings.strengthPct / 100,
-  })
+    minGainDb: -eff.maxCutDb,
+    strength: eff.strengthPct / 100,
+  }
+  const decisions = computeBalanceGains(inputs, eff.targetLufs, commonParams)
+  for (const { tab, targetLufs } of perSiteOverrideTabs) {
+    decisions.push(...computeBalanceGains([tab], targetLufs, commonParams))
+  }
+
   // Append unity-gain decisions for bypassed tabs so they're driven to 0 dB
   // on every pass (self-correcting after SW restart / re-attach).
   for (const tabId of bypassed) {
@@ -282,11 +450,22 @@ async function balanceOnce(): Promise<void> {
   // Apply to in-memory state synchronously, then dispatch SET_GAIN in parallel
   // (serial dispatch delayed the last tab's update by a round-trip per prior tab).
   const sends: Promise<boolean>[] = []
+  let nudgeCountChanged = false
   for (const d of decisions) {
     const t = tabs.get(d.tabId)
     if (!t) continue
     t.appliedGainDb = d.gainDb
+    if (!t.siteDisabled && t.balanceEnabled && t.blockCount > 0 && !seenBalancedTabs.has(d.tabId)) {
+      seenBalancedTabs.add(d.tabId)
+      if (!reviewNudge.dismissed) {
+        reviewNudge.balancedCount++
+        nudgeCountChanged = true
+      }
+    }
     sends.push(sendToTab(d.tabId, { type: 'SET_GAIN', tabId: d.tabId, gainDb: d.gainDb }))
+  }
+  if (nudgeCountChanged) {
+    void persistReviewNudge()
   }
   await Promise.all(sends)
   // Reflect the new applied gains to any open popup (live gain readouts).
@@ -305,11 +484,12 @@ async function balanceOnce(): Promise<void> {
  */
 function maybeBalance(force = false): void {
   const now = Date.now()
+  const eff = getEffectiveBalanceConfig()
   // The reaction-speed tier sets the decision period (fast 50 / normal 100 /
   // slow 200 ms); user-initiated changes still bypass the throttle.
   if (
     !force &&
-    shouldThrottleBalance(lastBalanceMs, now, RESPONSE_TIERS[settings.responseSpeed].throttleMs)
+    shouldThrottleBalance(lastBalanceMs, now, RESPONSE_TIERS[eff.responseSpeed].throttleMs)
   ) {
     return
   }
@@ -337,11 +517,12 @@ async function sendToTab(tabId: number, message: unknown): Promise<boolean> {
 
 /** Push current settings + limiter to a content script (used on attach/ping). */
 async function pushConfigToTab(tabId: number): Promise<void> {
+  const eff = getEffectiveBalanceConfig()
   await sendToTab(tabId, {
     type: 'SET_CONFIG',
-    target: settings.targetLufs,
+    target: eff.targetLufs,
     enabled: settings.enabled,
-    responseScale: RESPONSE_TIERS[settings.responseSpeed].scale,
+    responseScale: RESPONSE_TIERS[eff.responseSpeed].scale,
   })
   await sendToTab(tabId, { type: 'SET_LIMITER', settings: limiter })
 }
@@ -367,7 +548,15 @@ async function updateBadge(): Promise<void> {
 // ---------------------------------------------------------------------------
 
 function handleGetState() {
-  return { tabs: Array.from(tabs.values()), settings, limiter, presets }
+  return {
+    tabs: Array.from(tabs.values()),
+    settings,
+    limiter,
+    presets,
+    siteRuleMode,
+    siteRules,
+    showReviewNudge: shouldShowReviewNudge(),
+  }
 }
 
 async function handleSetTargetLufs(targetLufs: number): Promise<{ settings: Settings }> {
@@ -536,6 +725,68 @@ async function handleSetPresets(list: unknown): Promise<{ presets: UserPreset[] 
   return { presets }
 }
 
+async function handleSetSiteRuleMode(
+  mode: unknown,
+): Promise<{ siteRuleMode: SiteRuleMode; siteRules: SiteRule[] }> {
+  siteRuleMode = normalizeSiteRuleMode(mode)
+  for (const t of tabs.values()) refreshTabSiteStatus(t)
+  await persistSiteRules()
+  maybeBalance(true)
+  pushStateToPopups()
+  return { siteRuleMode, siteRules }
+}
+
+async function handleToggleSiteRule(
+  hostname: string,
+): Promise<{ siteRuleMode: SiteRuleMode; siteRules: SiteRule[] }> {
+  siteRules = toggleSiteRuleList(siteRules, hostname)
+  for (const t of tabs.values()) refreshTabSiteStatus(t)
+  await persistSiteRules()
+  maybeBalance(true)
+  pushStateToPopups()
+  return { siteRuleMode, siteRules }
+}
+
+async function handleSetSiteRules(
+  list: unknown,
+): Promise<{ siteRuleMode: SiteRuleMode; siteRules: SiteRule[] }> {
+  siteRules = sanitizeSiteRules(list)
+  for (const t of tabs.values()) refreshTabSiteStatus(t)
+  await persistSiteRules()
+  maybeBalance(true)
+  pushStateToPopups()
+  return { siteRuleMode, siteRules }
+}
+
+async function handleSetNightMode(enabled: boolean): Promise<{ settings: Settings }> {
+  const next = Boolean(enabled)
+  if (next !== settings.nightMode) {
+    settings.nightMode = next
+    await persistSettings()
+    const eff = getEffectiveBalanceConfig()
+    await Promise.all(
+      Array.from(tabs.values()).map((t) =>
+        sendToTab(t.tabId, {
+          type: 'SET_CONFIG',
+          target: eff.targetLufs,
+          enabled: settings.enabled,
+          responseScale: RESPONSE_TIERS[eff.responseSpeed].scale,
+        }),
+      ),
+    )
+    maybeBalance(true)
+  }
+  pushStateToPopups()
+  return { settings }
+}
+
+async function handleDismissReviewNudge(): Promise<{ dismissed: true }> {
+  reviewNudge.dismissed = true
+  await persistReviewNudge()
+  pushStateToPopups()
+  return { dismissed: true }
+}
+
 // ---------------------------------------------------------------------------
 // Content-script notification handlers
 // ---------------------------------------------------------------------------
@@ -545,40 +796,53 @@ async function handleNotification(
   sender: chrome.runtime.MessageSender,
 ): Promise<void> {
   const senderTabId = sender.tab?.id
+  const frameId = sender.frameId ?? 0
   switch (message.type) {
     case 'MEDIA_ATTACHED': {
       // Content scripts don't know their own tabId; use the sender's.
       if (senderTabId == null) return
-      // Whether this is a fresh SW-recovery registration (tab was lost from
-      // the in-memory Map on sleep) vs. a known tab re-announcing. Determines
-      // whether we can trust the echoed gain to suppress the 0 dB blip.
       const wasMissing = !tabs.has(senderTabId)
       const seedGain = message.appliedGainDb
-      ensureTab(senderTabId, message.title ?? '', message.url ?? '', {
+      // Prefer the top-level tab title/url from Chrome when an embedded iframe
+      // (frameId > 0) reports MEDIA_ATTACHED so site rules & popup titles reflect
+      // the page the user actually sees.
+      const resolvedTitle =
+        frameId > 0
+          ? sender.tab?.title || message.title || ''
+          : message.title || sender.tab?.title || ''
+      const resolvedUrl =
+        frameId > 0 ? sender.tab?.url || message.url || '' : message.url || sender.tab?.url || ''
+      ensureTab(senderTabId, resolvedTitle, resolvedUrl, {
         appliedGainDb: seedGain,
+        favIconUrl: sender.tab?.favIconUrl,
       })
+      let frames = tabFrames.get(senderTabId)
+      if (!frames) {
+        frames = new Map()
+        tabFrames.set(senderTabId, frames)
+      }
+      if (!frames.has(frameId)) {
+        frames.set(frameId, {
+          shortTerm: -Infinity,
+          blockCount: 0,
+          momentary: -Infinity,
+          integrated: -Infinity,
+          truePeakDb: -Infinity,
+          lra: -Infinity,
+          updatedAt: Date.now(),
+        })
+      }
       await pushConfigToTab(senderTabId)
       if (wasMissing && Number.isFinite(seedGain)) {
-        // SW woke up and this tab was missing. Rather than letting
-        // maybeBalance() force a unity (0 dB) decision for a cold tab
-        // (blockCount: 0) — which would blip the GainNode back to full volume
-        // — echo the gain the content script already has applied so the audio
-        // graph stays put until a real LUFS_REPORT arrives and re-balances.
         await sendToTab(senderTabId, {
           type: 'SET_GAIN',
           tabId: senderTabId,
           gainDb: seedGain,
         })
       } else {
-        // Known tab (normal primary switch) or no gain reported (older CS):
-        // recompute and apply the current gain decision immediately so the new
-        // primary's gain reflects the current target without waiting for a
-        // heartbeat (which would leave it at the stale value for ~100 ms).
         maybeBalance(true)
       }
       await updateBadge()
-      // A new tab appeared (or a known one re-announced) — push so the popup's
-      // "Now playing" list updates immediately rather than on the next balance.
       pushStateToPopups()
       return
     }
@@ -586,47 +850,51 @@ async function handleNotification(
       if (senderTabId == null) return
       let t = tabs.get(senderTabId)
       if (!t) {
-        // SW was asleep and lost this tab from the in-memory Map. The content
-        // script is clearly still alive (it's heartbeating), so recover:
-        // re-register it from the sender, accept this LUFS reading, and push
-        // current config so the tab resumes balancing immediately.
         t = ensureTab(senderTabId, sender.tab?.title ?? '', sender.tab?.url ?? '', {
           appliedGainDb: message.appliedGainDb,
+          favIconUrl: sender.tab?.favIconUrl,
         })
         void pushConfigToTab(senderTabId)
       }
-      t.shortTerm = message.shortTerm ?? -Infinity
-      t.blockCount = message.blockCount ?? 0
-      // 2.0 Pro measurements: forward the worklet's full readout to the popup.
-      // These are optional on the wire (legacy content scripts omit them); only
-      // overwrite the stored value when the message actually carries one, so a
-      // stale reading from a newer heartbeat isn't clobbered by an absent field.
-      if (message.momentary !== undefined) t.momentary = message.momentary
-      if (message.integrated !== undefined) t.integrated = message.integrated
-      if (message.truePeakDb !== undefined) t.truePeakDb = message.truePeakDb
-      if (message.lra !== undefined) t.lra = message.lra
+      let frames = tabFrames.get(senderTabId)
+      if (!frames) {
+        frames = new Map()
+        tabFrames.set(senderTabId, frames)
+      }
+      const prev = frames.get(frameId)
+      frames.set(frameId, {
+        shortTerm: message.shortTerm ?? -Infinity,
+        blockCount: message.blockCount ?? 0,
+        momentary:
+          message.momentary !== undefined ? message.momentary : (prev?.momentary ?? -Infinity),
+        integrated:
+          message.integrated !== undefined ? message.integrated : (prev?.integrated ?? -Infinity),
+        truePeakDb:
+          message.truePeakDb !== undefined ? message.truePeakDb : (prev?.truePeakDb ?? -Infinity),
+        lra: message.lra !== undefined ? message.lra : (prev?.lra ?? -Infinity),
+        updatedAt: Date.now(),
+      })
+      syncTabMetricsFromFrames(senderTabId)
       maybeBalance()
-      // Stream the fresh measurement to the popup regardless of whether
-      // maybeBalance() actually ran a pass. The balance throttle
-      // (BALANCE_THROTTLE_MS ≈ 100 ms) deliberately caps how often the
-      // gain-decision loop fires — that loop is expensive (it recomputes every
-      // tab's gain and broadcasts a SET_GAIN per tab). But the popup's live
-      // loudness meter binds to `tab.shortTerm`, and the LUFS heartbeat
-      // (~10 Hz) is the measurement's ONLY source. Tying the meter's push to
-      // the throttled balance path meant most heartbeats updated shortTerm in
-      // memory yet never reached the popup, so the meter appeared frozen/empty
-      // — only an untimed push (a setting change, MEDIA_ATTACHED) revived it.
-      // Pushing here is cheap (no-op when no popup is open) and keeps the meter
-      // live at the heartbeat rate.
       pushStateToPopups()
       return
     }
     case 'TAB_UNLOAD': {
       if (senderTabId == null) return
+      const frames = tabFrames.get(senderTabId)
+      if (frames && frames.size > 0) {
+        frames.delete(frameId)
+        if (frames.size > 0) {
+          // Another frame in this tab (e.g. main player while an ad iframe
+          // closed) is still active — keep the tab row alive and resync.
+          syncTabMetricsFromFrames(senderTabId)
+          maybeBalance(true)
+          pushStateToPopups()
+          return
+        }
+      }
       removeTab(senderTabId)
       await updateBadge()
-      // Push so the popup drops the row immediately (no 100 ms wait for a
-      // balance pass that will never come for a removed tab).
       pushStateToPopups()
       return
     }
@@ -670,6 +938,16 @@ export async function handleMessage(
       return handleApplyPreset(message.id)
     case 'SET_PRESETS':
       return handleSetPresets(message.presets)
+    case 'SET_SITE_RULE_MODE':
+      return handleSetSiteRuleMode(message.mode)
+    case 'TOGGLE_SITE_RULE':
+      return handleToggleSiteRule(message.hostname)
+    case 'SET_SITE_RULES':
+      return handleSetSiteRules(message.rules)
+    case 'SET_NIGHT_MODE':
+      return handleSetNightMode(message.enabled)
+    case 'DISMISS_REVIEW_NUDGE':
+      return handleDismissReviewNudge()
     case 'GET_LOGS':
       return { entries: getRecentLogs() }
     case 'CLEAR_LOGS':
@@ -844,23 +1122,51 @@ async function scanTabs(): Promise<void> {
   await updateBadge()
 }
 
+// Keyboard shortcuts (manifest `commands` — zero permission warnings).
+chrome.commands?.onCommand?.addListener((command) => {
+  void (async () => {
+    await settingsLoaded
+    if (command === 'toggle-global-balance') {
+      await handleSetEnabled(!settings.enabled)
+    } else if (command === 'toggle-current-tab-bypass') {
+      const [active] = await chrome.tabs.query({ active: true, currentWindow: true })
+      if (active?.id != null && tabs.has(active.id)) {
+        await handleToggleBalance(active.id)
+      }
+    }
+  })().catch((err) => log.error('command handler failed', err))
+})
+
+function registerUninstallSurvey(): void {
+  try {
+    chrome.runtime.setUninstallURL?.(UNINSTALL_SURVEY_URL)
+  } catch {
+    /* unsupported in test/mock env */
+  }
+}
+
 // (Re)load on install/startup.
 chrome.runtime.onInstalled.addListener((details) => {
   void updateBadge()
+  registerUninstallSurvey()
   // First install: open the onboarding page so the user sees what the
   // extension does and why <all_urls> is needed, before they encounter it in
   // the popup. Skipped on update (UpdateNotice handles that surface) and on
   // Chrome install (details.reason === 'chrome_update').
   if (details.reason === 'install') {
+    reviewNudge = { installedAt: Date.now(), balancedCount: 0, dismissed: false }
+    void persistReviewNudge()
     void chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html') })
   }
 })
 chrome.runtime.onStartup.addListener(() => {
   void updateBadge()
+  registerUninstallSurvey()
 })
 
-// Eagerly update badge on every wake-up (module re-execution).
+// Eagerly update badge and uninstall URL on every wake-up.
 void updateBadge()
+registerUninstallSurvey()
 
 // On SW wake-up the in-memory `tabs` Map is empty. The 1-minute alarm would
 // eventually rebuild it, but that's up to 60s of dead audio. Kick an immediate
@@ -875,6 +1181,8 @@ void scanTabs().catch((err) => log.error('initial scan failed', err))
 /** Reset all in-memory state to defaults. Used by tests. */
 export function resetState(): void {
   tabs.clear()
+  tabFrames.clear()
+  seenBalancedTabs.clear()
   settings = {
     enabled: true,
     targetLufs: DEFAULT_TARGET_LUFS,
@@ -883,9 +1191,13 @@ export function resetState(): void {
     maxCutDb: PRO_MAX_CUT_DB,
     responseSpeed: 'normal',
     strengthPct: 100,
+    nightMode: false,
   }
   limiter = { ...DEFAULT_LIMITER_SETTINGS }
   presets = FACTORY_PRESETS.map((p) => ({ ...p }))
+  siteRuleMode = 'blacklist'
+  siteRules = []
+  reviewNudge = { installedAt: Date.now(), balancedCount: 0, dismissed: false }
   lastBalanceMs = 0
   popupPorts.clear()
   pingFailures.clear()
@@ -913,6 +1225,7 @@ export function seedTab(tab: Partial<TabState> & { tabId: number }): TabState {
     balanceEnabled: true,
     ...tab,
   }
+  refreshTabSiteStatus(full)
   tabs.set(full.tabId, full)
   return full
 }

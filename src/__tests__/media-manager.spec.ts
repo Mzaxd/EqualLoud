@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest'
 
-import { pickPrimaryMedia, shouldAttach, type MediaCandidate } from '@/content/media-manager'
+import {
+  pickPrimaryMedia,
+  queryAllMediaElements,
+  shouldAttach,
+  type MediaCandidate,
+} from '@/content/media-manager'
 
 function candidate(overrides: Partial<MediaCandidate>): MediaCandidate {
   return {
@@ -140,5 +145,27 @@ describe('shouldAttach', () => {
 
   it('skips an ultra-short blip (<0.2s)', () => {
     expect(shouldAttach(fakeEl({ duration: 0.1 }))).toBe(false)
+  })
+})
+
+describe('queryAllMediaElements (Shadow DOM discovery)', () => {
+  it('finds media elements in light DOM and nested open Shadow DOM trees', () => {
+    document.body.innerHTML = ''
+    const lightVideo = document.createElement('video')
+    document.body.appendChild(lightVideo)
+
+    const host = document.createElement('div')
+    const shadow = host.attachShadow({ mode: 'open' })
+    const shadowVideo = document.createElement('video')
+    shadow.appendChild(shadowVideo)
+    document.body.appendChild(host)
+
+    const seenRoots: ShadowRoot[] = []
+    const found = queryAllMediaElements(document, (sr) => seenRoots.push(sr))
+    expect(found).toContain(lightVideo)
+    expect(found).toContain(shadowVideo)
+    expect(seenRoots).toContain(shadow)
+
+    document.body.innerHTML = ''
   })
 })

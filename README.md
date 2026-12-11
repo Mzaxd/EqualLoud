@@ -53,6 +53,14 @@ Just install it and browse.
   loud content pushed down. No more "I can't hear this podcast at all."
 - **Survives restarts** — your settings are remembered; balancing resumes
   automatically after a browser restart.
+- **Per-site rules** *(2.3)* — one-click exclude/allow any domain right from the
+  popup, or manage blacklist/whitelist rules in Settings.
+- **Night Mode** *(2.3)* — single-tap scene that tames loud ads & explosions and
+  lifts quiet dialogue (−18 LUFS, fast response) without overwriting your presets.
+- **Embedded & Shadow DOM players** *(2.3)* — balances videos inside iframes
+  (embedded YouTube/Vimeo/course players) and modern Web Component players.
+- **Keyboard shortcuts** *(2.3)* — `Alt+Shift+E` (global toggle) and
+  `Alt+Shift+B` (current-tab A/B bypass), customisable in `chrome://extensions/shortcuts`.
 - **Per-tab A/B toggle** — one click to hear any tab with vs. without balancing.
 
 ### 🎯 Usage
@@ -87,14 +95,19 @@ badge appears so it's obvious nothing is being balanced.
 
 ### 📦 Installation
 
-#### From a Release (easiest)
+#### From Chrome Web Store (recommended)
+
+Install **EqualLoud** directly from the [Chrome Web Store](https://chromewebstore.google.com/detail/equalloud/indjkibjlajgngohiclekacackpephan) (works on Chrome, Edge, Brave, Arc, Vivaldi 120+).
+
+<details>
+<summary>Manual install from GitHub Release (developers)</summary>
 
 1. Go to the [Releases page](https://github.com/mzaxd/EqualLoud/releases).
 2. Download **`release.zip`** from the latest release and unzip it.
 3. Open `chrome://extensions/` → enable **Developer mode** →
    **Load unpacked** → select the unzipped `dist/` folder.
 
-Requires Chrome / Edge 120+.
+</details>
 
 #### From source
 
@@ -135,6 +148,10 @@ pnpm build        # type-check + production build (dist/ + release/release.zip)
 - **专业模式** *(2.0)* —— 打开响度分析面板,显示真峰值(dBTP)、整体响度、动态范围(LRA)——专业响度表上的三个核心读数,现在就在浏览器里。
 - **既能放大也能衰减** —— 安静的内容被提升到目标响度,而不只是把吵的压低。再也不用"这个播客根本听不清"。
 - **重启不丢设置** —— 设置会被记住;重启浏览器后自动恢复均衡。
+- **网站黑白名单规则** *(2.3)* —— 弹窗一键永久排除任意网站，或在设置页切换黑名单/白名单模式集中管理。
+- **深夜防吵模式** *(2.3)* —— 一键压住炸耳广告与爆炸声、拉起轻声对话（−18 LUFS · 快速响应），关闭后无损恢复你的原有预设。
+- **支持 iframe 内嵌与 Shadow DOM 播放器** *(2.3)* —— 覆盖网页内嵌的 YouTube/B站/网课播放器以及现代 Web Components 播放器。
+- **全局快捷键** *(2.3)* —— `Alt+Shift+E` 全局开关、`Alt+Shift+B` 当前标签 A/B 对比，可在 `chrome://extensions/shortcuts` 自定义。
 - **单标签 A/B 开关** —— 一键对比某个标签处理前后的效果。
 
 ### 🎯 用法
@@ -163,13 +180,18 @@ pnpm build        # type-check + production build (dist/ + release/release.zip)
 
 ### 📦 安装
 
-#### 从 Release 下载(最简单)
+#### 从 Chrome 应用商店安装（推荐）
+
+前往 [Chrome 应用商店](https://chromewebstore.google.com/detail/equalloud/indjkibjlajgngohiclekacackpephan) 直接安装 **EqualLoud**（支持 Chrome / Edge / Brave / Arc 120+）。
+
+<details>
+<summary>从 GitHub Release 手动加载（开发者）</summary>
 
 1. 打开 [Releases 页面](https://github.com/mzaxd/EqualLoud/releases)。
-2. 下载最新 Release 里的 **`release.zip`**,解压。
+2. 下载最新 Release 里的 **`release.zip`**，解压。
 3. 打开 `chrome://extensions/` → 开启**开发者模式** → **加载已解压的扩展程序** → 选解压出来的 `dist/` 文件夹。
 
-需要 Chrome / Edge 120+。
+</details>
 
 #### 从源码
 

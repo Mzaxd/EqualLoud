@@ -643,15 +643,124 @@ describe('background service worker (EqualLoud coordinator)', () => {
     background.resetState()
     await vi.runOnlyPendingTimersAsync()
 
-    // Migration from v1 → v3 must write back the clamped targetLufs (-36) and
-    // hydrated settings/limiter/presets together with __v: 3, not just __v.
+    // Migration from v1 → v4 must write back the clamped targetLufs (-36) and
+    // hydrated settings/limiter/presets/siteRules together with __v: 4.
     expect(chrome.storage.local.set).toHaveBeenCalledWith(
       expect.objectContaining({
-        __v: 3,
-        settings: expect.objectContaining({ targetLufs: -36 }),
+        __v: 4,
+        settings: expect.objectContaining({ targetLufs: -36, nightMode: false }),
         limiter: expect.objectContaining({ thresholdDb: -1 }),
         presets: expect.any(Array),
+        siteRuleMode: 'blacklist',
+        siteRules: [],
       }),
     )
+  })
+
+  // --- per-site rules (2.3) ---------------------------------------------------
+
+  it('bypasses a blacklisted domain and restores balancing when removed', async () => {
+    seedTab({
+      tabId: 40,
+      url: 'https://open.spotify.com/track/1',
+      shortTerm: -22,
+      blockCount: 50,
+      maxGainDb: 24,
+    })
+
+    await background.handleMessage({ type: 'TOGGLE_SITE_RULE', hostname: 'spotify.com' })
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      40,
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 40, gainDb: 0 }),
+    )
+    ;(chrome.tabs.sendMessage as ReturnType<typeof vi.fn>).mockClear()
+    await background.handleMessage({ type: 'TOGGLE_SITE_RULE', hostname: 'spotify.com' })
+    // -14 - (-22) = +8 dB once removed from blacklist.
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      40,
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 40, gainDb: 8 }),
+    )
+  })
+
+  it('supports whitelist mode (only listed domains are balanced)', async () => {
+    seedTab({ tabId: 41, url: 'https://youtube.com/watch?v=1', shortTerm: -20, blockCount: 50 })
+    seedTab({ tabId: 42, url: 'https://bilibili.com/video/1', shortTerm: -20, blockCount: 50 })
+
+    await background.handleMessage({
+      type: 'SET_SITE_RULES',
+      rules: [{ hostname: 'youtube.com' }],
+    })
+    ;(chrome.tabs.sendMessage as ReturnType<typeof vi.fn>).mockClear()
+    await background.handleMessage({ type: 'SET_SITE_RULE_MODE', mode: 'whitelist' })
+
+    // youtube.com allowed (+6 dB), bilibili.com excluded (0 dB).
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      41,
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 41, gainDb: 6 }),
+    )
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      42,
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 42, gainDb: 0 }),
+    )
+  })
+
+  // --- Night Mode overlay (2.3) -----------------------------------------------
+
+  it('applies Night Mode overlay (-18 LUFS, fast) and restores user target when turned off', async () => {
+    seedTab({ tabId: 43, shortTerm: -10, blockCount: 50, maxGainDb: 24 })
+
+    await background.handleMessage({ type: 'SET_NIGHT_MODE', enabled: true })
+    // Night Mode target is -18: -18 - (-10) = -8 dB; responseScale for fast is 0.5.
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      43,
+      expect.objectContaining({ type: 'SET_CONFIG', target: -18, responseScale: 0.5 }),
+    )
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      43,
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 43, gainDb: -8 }),
+    )
+    ;(chrome.tabs.sendMessage as ReturnType<typeof vi.fn>).mockClear()
+    await background.handleMessage({ type: 'SET_NIGHT_MODE', enabled: false })
+    // User target (-14) was preserved: -14 - (-10) = -4 dB.
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+      43,
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 43, gainDb: -4 }),
+    )
+  })
+
+  // --- multi-frame isolation (all_frames: true, 2.3) --------------------------
+
+  it('keeps the tab alive when a secondary iframe unloads while another frame is active', async () => {
+    const tabId = 50
+    await background.handleMessage(
+      { type: 'MEDIA_ATTACHED', tabId: -1, title: 'Blog', url: 'https://blog.example.com' },
+      {
+        tab: { id: tabId, title: 'Blog', url: 'https://blog.example.com' },
+        frameId: 0,
+      } as chrome.runtime.MessageSender,
+    )
+    await background.handleMessage(
+      { type: 'MEDIA_ATTACHED', tabId: -1, title: 'Ad', url: 'https://ads.example.com' },
+      {
+        tab: { id: tabId, title: 'Blog', url: 'https://blog.example.com' },
+        frameId: 7,
+      } as chrome.runtime.MessageSender,
+    )
+
+    // Secondary ad iframe unloads — tab must NOT be dropped.
+    await background.handleMessage({ type: 'TAB_UNLOAD', tabId: -1 }, {
+      tab: { id: tabId },
+      frameId: 7,
+    } as chrome.runtime.MessageSender)
+    let state = (await background.handleMessage({ type: 'GET_STATE' })) as { tabs: TabState[] }
+    expect(state.tabs.find((t) => t.tabId === tabId)).toBeTruthy()
+
+    // Once the final frame unloads, the tab row is removed.
+    await background.handleMessage({ type: 'TAB_UNLOAD', tabId: -1 }, {
+      tab: { id: tabId },
+      frameId: 0,
+    } as chrome.runtime.MessageSender)
+    state = (await background.handleMessage({ type: 'GET_STATE' })) as { tabs: TabState[] }
+    expect(state.tabs.find((t) => t.tabId === tabId)).toBeUndefined()
   })
 })

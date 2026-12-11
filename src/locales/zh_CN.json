@@ -1,4 +1,10 @@
 {
+  "extName": "EqualLoud — 自动音量均衡器 & 跨标签响度统一",
+  "extDescription": "自动平衡所有音视频标签页的响度，告别广告炸耳与播客太轻。100% 本地处理，不收集、不上传任何数据。",
+  "commands": {
+    "toggleGlobal": "开关全局响度均衡",
+    "toggleTab": "切换当前标签页 A/B 对比直通"
+  },
   "popup": {
     "title": "EqualLoud",
     "power": "开关响度均衡",
@@ -120,7 +126,12 @@
     "next": "下一步",
     "back": "上一步",
     "goToStep": "跳到第 {n} 步",
-    "privacyLink": "隐私政策"
+    "privacyLink": "隐私政策",
+    "demoTitle": "立即试听对比（100% 本地合成）",
+    "demoOn": "EqualLoud：开",
+    "demoOff": "EqualLoud：关",
+    "demoLoud": "炸耳广告（−6 LUFS）",
+    "demoQuiet": "轻声播客（−26 LUFS）"
   },
   "options": {
     "title": "EqualLoud · 设置",
@@ -196,5 +207,36 @@
     "defaultName": "预设 {n}",
     "notePlaceholder": "说明（显示在 ? 气泡里）",
     "noteEmpty": "暂无说明——点齿轮可以添加。"
+  },
+  "siteRules": {
+    "title": "网站规则",
+    "modeLabel": "网站规则模式",
+    "modeBlacklist": "全站生效，排除以下网站",
+    "modeWhitelist": "仅在以下网站生效",
+    "blacklistHint": "默认在所有网站自动均衡；加入下方列表的网站将始终保持原声直通。",
+    "whitelistHint": "仅对下方列表中的网站开启均衡，其余网站完全不干预。",
+    "placeholder": "输入域名或网址，如 music.163.com",
+    "add": "添加",
+    "remove": "移除",
+    "invalidDomain": "请输入有效的域名或 http(s) 网址。",
+    "duplicateDomain": "该域名已在列表中。",
+    "emptyBlacklist": "暂无排除网站——当前在所有网站自动生效。",
+    "emptyWhitelist": "暂无允许网站——请在上方添加需要均衡的域名。",
+    "siteDisabledBadge": "已排除",
+    "disableSite": "永久排除 {host}",
+    "reEnableSite": "恢复均衡 {host}",
+    "allowSite": "允许均衡 {host}",
+    "disallowSite": "从允许列表移除 {host}"
+  },
+  "nightMode": {
+    "label": "深夜防吵模式",
+    "tip": "压住响亮广告与爆炸声、拉起轻声对话（−18 LUFS · 快速响应）。关闭后无损恢复你之前的设置。",
+    "on": "−18 LUFS · 快速",
+    "off": "关"
+  },
+  "reviewNudge": {
+    "text": "觉得 EqualLoud 好用吗？",
+    "cta": "评分或提建议",
+    "dismiss": "关闭"
   }
 }

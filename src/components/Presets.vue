@@ -34,6 +34,7 @@ const { t } = useI18n()
 const presets = computed(() => tabsStore.presets)
 /** The last-applied preset, or null when the target is "custom" (no owner). */
 const activeId = computed(() => tabsStore.settings.activePresetId)
+const isNightMode = computed(() => tabsStore.isNightMode)
 const canAdd = computed(() => presets.value.length < MAX_PRESETS)
 
 /** Custom name wins; factory entries fall back to their i18n label. */
@@ -51,7 +52,14 @@ function tipText(preset: UserPreset): string {
 }
 
 async function apply(preset: UserPreset): Promise<void> {
+  if (isNightMode.value) {
+    await tabsStore.setNightMode(false)
+  }
   await tabsStore.applyPreset(preset.id)
+}
+
+async function toggleNightMode(): Promise<void> {
+  await tabsStore.toggleNightMode()
 }
 
 // --- per-preset editor panel (rename + delete) --------------------------------
@@ -207,6 +215,39 @@ async function addPreset(): Promise<void> {
         </svg>
       </button>
     </div>
+
+    <!-- Night Mode overlay: one-tap consumer scene that tames loud ads/explosions
+         and lifts quiet dialogue without overwriting user presets or Pro settings. -->
+    <button
+      type="button"
+      class="night-bar"
+      :class="{ active: isNightMode }"
+      :aria-pressed="isNightMode"
+      @click="toggleNightMode"
+    >
+      <span class="night-left">
+        <svg
+          viewBox="0 0 24 24"
+          width="13"
+          height="13"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+        </svg>
+        <span class="night-label">{{ t('nightMode.label') }}</span>
+        <span class="night-tip" @click.stop @mousedown.stop @touchstart.stop>
+          <InfoTip :tip="t('nightMode.tip')" />
+        </span>
+      </span>
+      <span class="night-state">
+        {{ isNightMode ? t('nightMode.on') : t('nightMode.off') }}
+      </span>
+    </button>
 
     <!-- Per-preset editor: expands below the row (above "Now playing").
          Same grid-rows collapse as the Pro/diagnostics panels. -->
@@ -364,6 +405,59 @@ async function addPreset(): Promise<void> {
 }
 
 .seg.add:hover {
+  color: var(--honey);
+}
+
+.night-bar {
+  margin-top: 8px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--hair);
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font: 500 11.5px / 1 var(--font-ui);
+  cursor: pointer;
+  transition:
+    color 0.15s,
+    border-color 0.15s,
+    background-color 0.15s;
+}
+
+.night-bar:hover {
+  color: var(--fg);
+  border-color: var(--honey-2);
+}
+
+.night-bar.active {
+  color: var(--honey);
+  border-color: var(--honey-2);
+  background: var(--honey-soft);
+}
+
+.night-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.night-tip {
+  display: inline-flex;
+  align-items: center;
+  transform: scale(0.85);
+}
+
+.night-state {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.night-bar.active .night-state {
   color: var(--honey);
 }
 

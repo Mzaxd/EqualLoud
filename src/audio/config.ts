@@ -68,6 +68,35 @@ export const PRESET_NOTE_MAX = 100
 /** Cap on the stored preset list — the popup row wraps, but not forever. */
 export const MAX_PRESETS = 20
 
+/** Cap on the stored per-site rule list. */
+export const MAX_SITE_RULES = 200
+
+/**
+ * Night Mode overlay (v2.3.0): a single-tap consumer profile that tames loud
+ * explosions/ads and lifts quiet dialogue without overwriting the user's own
+ * presets or Pro settings. Toggling Night Mode off restores the user's exact
+ * saved settings.
+ */
+export const NIGHT_MODE_PROFILE = {
+  targetLufs: -18,
+  maxBoostDb: 18,
+  maxCutDb: 60,
+  responseSpeed: 'fast' as const,
+  strengthPct: 100,
+} as const
+
+/** Uninstall survey / feedback page opened when the user removes EqualLoud. */
+export const UNINSTALL_SURVEY_URL = 'https://tally.so/r/RWz0Md'
+
+/** Public Chrome Web Store listing URL (used by the gentle review nudge). */
+export const CHROME_WEB_STORE_URL =
+  'https://chromewebstore.google.com/detail/equalloud/indjkibjlajgngohiclekacackpephan/reviews'
+
+/** Days installed before the one-time, dismissible review nudge may appear. */
+export const REVIEW_NUDGE_MIN_DAYS = 7
+/** Minimum distinct tabs balanced before the review nudge may appear. */
+export const REVIEW_NUDGE_MIN_TABS = 10
+
 // ---------------------------------------------------------------------------
 // Normalisation strength + response speed (2.1 Pro settings)
 // ---------------------------------------------------------------------------
