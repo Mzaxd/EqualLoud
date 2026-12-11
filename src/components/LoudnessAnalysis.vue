@@ -37,7 +37,19 @@ const primary = computed(() => {
   return best
 })
 
-const truePeakDb = computed(() => primary.value?.truePeakDb ?? -Infinity)
+/**
+ * Estimated post-gain true-peak (dBTP): the worklet sits pre-gain on the raw
+ * media source, so adding the active gain decision (`appliedGainDb`) yields
+ * the peak level actually arriving at the output limiter. Comparing this
+ * against `limiter.thresholdDb` ensures boosted quiet sources trigger the
+ * clipping-risk indicator and attenuated loud sources don't false-alarm.
+ */
+const truePeakDb = computed(() => {
+  const raw = primary.value?.truePeakDb ?? -Infinity
+  if (!Number.isFinite(raw)) return -Infinity
+  const gain = primary.value?.appliedGainDb ?? 0
+  return raw + (Number.isFinite(gain) ? gain : 0)
+})
 const integrated = computed(() => primary.value?.integrated ?? -Infinity)
 const lra = computed(() => primary.value?.lra ?? -Infinity)
 

@@ -177,6 +177,8 @@ type LufsMessage = {
   shortTerm: number
   integrated: number
   blockCount: number
+  truePeakDb: number
+  lra: number
 }
 
 function setupWorklet() {
@@ -464,5 +466,69 @@ describe('lufs-processor reset on source change', () => {
     // Re-derive loudness from a fresh measurement to assert it's in the quiet
     // range — we read it back through the same path the live worklet uses.
     expect(proc.samplesAccumulated).toBe(proc.blockSizeSamples)
+  })
+
+  it('measures stereo True Peak independently per channel without L/R crosstalk', async () => {
+    const { ctor, postedMessages } = await loadProcessorCtor()
+    const proc = new ctor()
+
+    // Anti-phase DC: L = +0.5, R = -0.5. True peak of each channel is exactly
+    // 20*log10(0.5) ≈ -6.02 dBTP. With the old shared ring buffer, interleaving
+    // [+0.5, -0.5, +0.5, -0.5] looked like a Nyquist square wave and inflated
+    // truePeakDb by ~+1.6 dB (~-4.4 dBTP).
+    const n = 128
+    const left = new Float32Array(n).fill(0.5)
+    const right = new Float32Array(n).fill(-0.5)
+    proc.process([[left, right]], [[new Float32Array(n), new Float32Array(n)]])
+
+    expect(postedMessages.length).toBeGreaterThanOrEqual(1)
+    const tp = postedMessages[postedMessages.length - 1]!.truePeakDb
+    expect(tp).toBeCloseTo(20 * Math.log10(0.5), 1)
+  })
+
+  it('decays True Peak at the same wall-clock rate for stereo and mono', async () => {
+    // Compare mono vs stereo after an identical burst + silence tail.
+    const burstLen = 100
+    const silenceLen = 600 // 6 decay intervals at sampleRate=1000
+
+    const { ctor: monoCtor, postedMessages: monoMsgs } = await loadProcessorCtor()
+    const monoProc = new monoCtor()
+    monoProc.process([[new Float32Array(burstLen).fill(1.0)]], [[new Float32Array(burstLen)]])
+    monoProc.process([[new Float32Array(silenceLen)]], [[new Float32Array(silenceLen)]])
+    const monoTp = monoMsgs[monoMsgs.length - 1]!.truePeakDb
+
+    const { ctor: stereoCtor, postedMessages: stereoMsgs } = await loadProcessorCtor()
+    const stereoProc = new stereoCtor()
+    stereoProc.process(
+      [[new Float32Array(burstLen).fill(1.0), new Float32Array(burstLen).fill(1.0)]],
+      [[new Float32Array(burstLen), new Float32Array(burstLen)]],
+    )
+    stereoProc.process(
+      [[new Float32Array(silenceLen), new Float32Array(silenceLen)]],
+      [[new Float32Array(silenceLen), new Float32Array(silenceLen)]],
+    )
+    const stereoTp = stereoMsgs[stereoMsgs.length - 1]!.truePeakDb
+
+    expect(Math.abs(stereoTp - monoTp)).toBeLessThan(0.05)
+  })
+
+  it('ignores stale right-channel energy if a stream switches from stereo to mono', async () => {
+    const { ctor, postedMessages } = await loadProcessorCtor()
+    const proc = new ctor()
+
+    // Loud stereo burst on R only (L is pure silence) fills sumSquares[1].
+    const n = 500
+    const silence = new Float32Array(n)
+    const loudR = Float32Array.from({ length: n }, (_, i) => Math.sin(i * 0.5) * 0.5)
+    proc.process([[silence, loudR]], [[new Float32Array(n), new Float32Array(n)]])
+    expect(postedMessages[postedMessages.length - 1]!.momentary).toBeGreaterThan(-30)
+
+    // Switch to mono silence (only L delivered, no R channel).
+    proc.process([[silence]], [[new Float32Array(n)]])
+
+    const last = postedMessages[postedMessages.length - 1]!
+    // Since L was silent the whole time, momentary loudness must drop to
+    // -Infinity rather than staying loud from stale sumSquares[1].
+    expect(last.momentary).toBe(-Infinity)
   })
 })

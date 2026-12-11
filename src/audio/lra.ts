@@ -29,6 +29,14 @@
 /** Short-term blocks below this are absolute-gated out (matches LUFS gating). */
 const LRA_ABSOLUTE_THRESHOLD = -70.0
 
+/**
+ * Relative gating threshold offset per EBU Tech 3342 (−20 LU below the
+ * ungated-above-absolute mean). Note: Integrated Loudness (BS.1770) uses −10 LU,
+ * whereas Loudness Range (LRA) uses −20 LU so quiet passages in wide-dynamic
+ * material (cinema, classical) are preserved rather than gated out.
+ */
+const LRA_RELATIVE_THRESHOLD_OFFSET = -20.0
+
 /** Minimum number of short-term blocks before LRA is reported (avoid noise). */
 const MIN_BLOCKS_FOR_LRA = 4
 
@@ -41,12 +49,12 @@ export function computeLra(shortTermBlocks: ReadonlyArray<number>): number {
   const gated = shortTermBlocks.filter((l) => Number.isFinite(l) && l > LRA_ABSOLUTE_THRESHOLD)
   if (gated.length < MIN_BLOCKS_FOR_LRA) return 0
 
-  // 2. Relative gate: compute the mean, then drop blocks > 10 LU below it.
-  // (R128 applies the same relative gate as integrated loudness.)
+  // 2. Relative gate: compute the mean, then drop blocks > 20 LU below it
+  // (EBU Tech 3342 §2).
   let sumPower = 0
   for (const v of gated) sumPower += Math.pow(10, v / 10)
   const meanLufs = 10 * Math.log10(sumPower / gated.length)
-  const relThreshold = meanLufs - 10
+  const relThreshold = meanLufs + LRA_RELATIVE_THRESHOLD_OFFSET
   const relGated = gated.filter((l) => l >= relThreshold)
   if (relGated.length < MIN_BLOCKS_FOR_LRA) return 0
 

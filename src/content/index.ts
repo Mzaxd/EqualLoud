@@ -84,6 +84,53 @@ function startEqualLoud(): void {
    */
   let primaryAttachedAt = 0
 
+  // LUFS heartbeat: report measurements so the SW can balance and survive
+  // restarts. We use a self-rescheduling timeout instead of a fixed interval so
+  // the period can shrink during warm-up: the first {@link BOOST_REPORT_MS}
+  // after a primary attaches runs at {@link BOOST_REPORT_HZ} (≈40 ms alignment),
+  // then drops to the steady {@link LUFS_REPORT_HZ} (≈100 ms).
+  //
+  // Paused / ended primary elements pause the heartbeat loop outright so idle
+  // tabs don't keep waking the MV3 Service Worker at 10 Hz. Any `play` event or
+  // active primary change restarts it via `ensureHeartbeatRunning()`.
+  let reportTimer: number | null = null
+  const isPrimaryActivelyPlaying = (): boolean => {
+    const primary = manager.getPrimary()
+    return primary !== null && !primary.paused && !primary.ended
+  }
+  const scheduleReport = () => {
+    const sinceAttach = Date.now() - primaryAttachedAt
+    const hz = sinceAttach < BOOST_REPORT_MS ? BOOST_REPORT_HZ : LUFS_REPORT_HZ
+    reportTimer = window.setTimeout(reportAndReschedule, 1000 / hz)
+  }
+  const ensureHeartbeatRunning = () => {
+    if (reportTimer === null && isPrimaryActivelyPlaying()) {
+      scheduleReport()
+    }
+  }
+  const reportAndReschedule = () => {
+    reportTimer = null
+    if (!hasPrimary || !isPrimaryActivelyPlaying()) {
+      // Stop rescheduling while paused/idle so the SW can sleep; resumed on
+      // the next `play` event or primary switch.
+      return
+    }
+    notifySw({
+      type: 'LUFS_REPORT',
+      tabId: TAB_ID_SENTINEL,
+      shortTerm: lastShortTerm,
+      blockCount: lastBlockCount,
+      // 2.0 Pro measurements. Sent on every heartbeat; the SW forwards
+      // whatever is finite. Legacy SWs ignore unknown fields harmlessly.
+      momentary: lastMomentary,
+      integrated: lastIntegrated,
+      truePeakDb: lastTruePeakDb,
+      lra: lastLra,
+      appliedGainDb: lastAppliedGainDb,
+    })
+    scheduleReport()
+  }
+
   // Wire LUFS reporting to whichever element is currently primary.
   manager.onPrimaryChange = (primary) => {
     // Unsubscribe from the previous primary's worklet.
@@ -118,40 +165,9 @@ function startEqualLoud(): void {
         url: location.href,
         appliedGainDb: lastAppliedGainDb,
       })
+      ensureHeartbeatRunning()
     }
   }
-
-  // LUFS heartbeat: report measurements so the SW can balance and survive
-  // restarts. We use a self-rescheduling timeout instead of a fixed interval so
-  // the period can shrink during warm-up: the first {@link BOOST_REPORT_MS}
-  // after a primary attaches runs at {@link BOOST_REPORT_HZ} (≈40 ms alignment),
-  // then drops to the steady {@link LUFS_REPORT_HZ} (≈100 ms). This shaves
-  // ~60 ms off time-to-first-gain-decision with no steady-state cost.
-  let reportTimer: number | null = null
-  const scheduleReport = () => {
-    const sinceAttach = Date.now() - primaryAttachedAt
-    const hz = sinceAttach < BOOST_REPORT_MS ? BOOST_REPORT_HZ : LUFS_REPORT_HZ
-    reportTimer = window.setTimeout(reportAndReschedule, 1000 / hz)
-  }
-  const reportAndReschedule = () => {
-    if (hasPrimary) {
-      notifySw({
-        type: 'LUFS_REPORT',
-        tabId: TAB_ID_SENTINEL,
-        shortTerm: lastShortTerm,
-        blockCount: lastBlockCount,
-        // 2.0 Pro measurements. Sent on every heartbeat; the SW forwards
-        // whatever is finite. Legacy SWs ignore unknown fields harmlessly.
-        momentary: lastMomentary,
-        integrated: lastIntegrated,
-        truePeakDb: lastTruePeakDb,
-        lra: lastLra,
-        appliedGainDb: lastAppliedGainDb,
-      })
-    }
-    scheduleReport()
-  }
-  scheduleReport()
 
   // React to SW directives.
   const off = onSwMessage((msg: SwToContentMessage) => {
@@ -225,21 +241,28 @@ function startEqualLoud(): void {
   // play (e.g. clicking a page's own play button) is also a valid activation,
   // and ensureContextAndUpgrade is idempotent, so firing it repeatedly is free.
   const handshake = () => ensureContextAndUpgrade()
+  const onMediaPlay = () => {
+    ensureContextAndUpgrade()
+    ensureHeartbeatRunning()
+  }
   window.addEventListener('pointerdown', handshake, { once: true })
   window.addEventListener('keydown', handshake, { once: true })
-  document.addEventListener('play', handshake, { capture: true })
+  document.addEventListener('play', onMediaPlay, { capture: true })
 
   // Clean up on page unload so the SW drops this tab. Capture every listener we
   // added so nothing leaks; also restore the history API patch (important if the
   // extension is reloaded on an open tab — without this, patchHistoryApi would
   // wrap an already-wrapped method and nav callbacks would accumulate).
   const onPageHide = () => {
-    if (reportTimer !== null) window.clearTimeout(reportTimer)
+    if (reportTimer !== null) {
+      window.clearTimeout(reportTimer)
+      reportTimer = null
+    }
     off()
     window.removeEventListener('popstate', onNav)
     window.removeEventListener('pointerdown', handshake)
     window.removeEventListener('keydown', handshake)
-    document.removeEventListener('play', handshake, { capture: true } as EventListenerOptions)
+    document.removeEventListener('play', onMediaPlay, { capture: true } as EventListenerOptions)
     window.removeEventListener('pagehide', onPageHide)
     restoreHistory()
     notifySw({ type: 'TAB_UNLOAD', tabId: TAB_ID_SENTINEL })

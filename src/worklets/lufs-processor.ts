@@ -94,6 +94,8 @@ const TP_SILENCE_DB = -100
 
 // ── LRA (Loudness Range) — inlined mirror of lra.ts ─────────────────────────
 const LRA_ABSOLUTE_THRESHOLD = -70.0
+// EBU Tech 3342 specifies −20 LU relative gate for LRA (−10 LU is for LUFS-I).
+const LRA_RELATIVE_THRESHOLD_OFFSET = -20.0
 const LRA_WINDOW_BLOCKS = 300 // ~30 s at ~10 Hz short-term rate
 const LRA_MIN_BLOCKS = 4
 
@@ -177,12 +179,15 @@ class LufsProcessor extends AudioWorkletProcessor {
   blockCount: number
 
   // ── True-peak tracker state (2.0) ───────────────────────────────────────
-  // 5-sample ring of recent raw input (widest phase needs x[i-2]..x[i+2]).
-  // tpSamplesProcessed drives the 2-sample-delayed phase evaluation (must
-  // mirror TruePeakTracker in true-peak.ts — change both together).
-  tpHistory: number[]
-  tpHistIdx: number
-  tpSamplesProcessed: number
+  // Independent per-channel 5-sample rings of recent raw input (widest phase
+  // needs x[i-2]..x[i+2]). Keeping L and R separate prevents stereo crosstalk
+  // in the 4× polyphase FIR convolution. tpSamplesProcessed tracks samples per
+  // channel for the 2-sample-delayed phase evaluation (mirrors TruePeakTracker
+  // in true-peak.ts). Decay is stepped once per audio frame so mono and stereo
+  // decay at the exact same wall-clock rate.
+  tpHistory: Float64Array[]
+  tpHistIdx: Int32Array
+  tpSamplesProcessed: Int32Array
   tpMaxAbs: number
   tpSamplesSinceDecay: number
   readonly tpDecayInterval: number
@@ -248,10 +253,11 @@ class LufsProcessor extends AudioWorkletProcessor {
     this.shortTermBlocks = []
     this.blockCount = 0
 
-    // True-peak tracker init. Decay: ×0.85 every ~100 ms ⇒ ~3 s effective window.
-    this.tpHistory = new Array<number>(5).fill(0)
-    this.tpHistIdx = 0
-    this.tpSamplesProcessed = 0
+    // True-peak tracker init (independent rings per channel). Decay: ×0.85
+    // every ~100 ms ⇒ ~3 s effective window.
+    this.tpHistory = Array.from({ length: this.channels }, () => new Float64Array(5))
+    this.tpHistIdx = new Int32Array(this.channels)
+    this.tpSamplesProcessed = new Int32Array(this.channels)
     this.tpMaxAbs = 0
     this.tpSamplesSinceDecay = 0
     this.tpDecayInterval = Math.max(1, Math.floor(0.1 * sr))
@@ -341,15 +347,19 @@ class LufsProcessor extends AudioWorkletProcessor {
         this.hp_x1[ch] = yHs
         this.hp_y2[ch] = this.hp_y1[ch]!
         this.hp_y1[ch] = yHp
-        const y2 = yHp * yHp
+        // Quantise y2 to Float32 before accumulating so the added value matches
+        // the Float32 value later subtracted from ringSquares (zero cumulative
+        // float drift on long-running live streams).
+        const y2 = Math.fround(yHp * yHp)
         const ringCh = this.ringSquares[ch]!
         const old = ringCh[this.ringIndex] || 0
-        this.sumSquares[ch] = (this.sumSquares[ch] ?? 0) + (y2 - old)
+        const nextSum = (this.sumSquares[ch] ?? 0) + (y2 - old)
+        this.sumSquares[ch] = nextSum > 0 ? nextSum : 0
         ringCh[this.ringIndex] = y2
       }
       // Channel 1 (R) — skipped for genuine mono sources to avoid the 3 dB
-      // doubling bug. sumSquares[1] stays at 0 and computeCurrentBlockLufs()
-      // divides by the effective channel count.
+      // doubling bug. computeCurrentBlockLufs()/computeEarlyBlockLufs() only
+      // sum channel 0 when `this.mono` is true.
       if (right !== null) {
         const ch = 1
         const x = right[i] ?? 0
@@ -373,10 +383,11 @@ class LufsProcessor extends AudioWorkletProcessor {
         this.hp_x1[ch] = yHs
         this.hp_y2[ch] = this.hp_y1[ch]!
         this.hp_y1[ch] = yHp
-        const y2 = yHp * yHp
+        const y2 = Math.fround(yHp * yHp)
         const ringCh = this.ringSquares[ch]!
         const old = ringCh[this.ringIndex] || 0
-        this.sumSquares[ch] = (this.sumSquares[ch] ?? 0) + (y2 - old)
+        const nextSum = (this.sumSquares[ch] ?? 0) + (y2 - old)
+        this.sumSquares[ch] = nextSum > 0 ? nextSum : 0
         ringCh[this.ringIndex] = y2
       }
 
@@ -391,11 +402,14 @@ class LufsProcessor extends AudioWorkletProcessor {
       }
 
       // ── True-peak (2.0): feed the RAW input (pre K-weighting, per BS.1770
-      // §5.2) to the polyphase tracker. Both channels — the tracker keeps the
-      // max across L and R, which is the conservative (channel-true-peak)
-      // reading a "clipping safety" indicator wants.
-      this.processTruePeak(left[i] ?? 0)
-      if (right !== null) this.processTruePeak(right[i] ?? 0)
+      // §5.2) to each channel's independent polyphase tracker, then step the
+      // shared decay counter once per frame.
+      this.processTruePeakChannel(0, left[i] ?? 0)
+      if (right !== null) this.processTruePeakChannel(1, right[i] ?? 0)
+      if (++this.tpSamplesSinceDecay >= this.tpDecayInterval) {
+        this.tpSamplesSinceDecay = 0
+        this.tpMaxAbs *= this.tpDecayFactor
+      }
 
       // Standard hop-based blocks: fire only after the ring is full. These are
       // the accurate, fully-overlapped measurements that drive steady-state
@@ -457,8 +471,9 @@ class LufsProcessor extends AudioWorkletProcessor {
   }
 
   private computeCurrentBlockLufs(): number {
+    const activeChannels = this.mono ? 1 : this.channels
     let sumWeighted = 0
-    for (let ch = 0; ch < this.channels; ch++) {
+    for (let ch = 0; ch < activeChannels; ch++) {
       const channelSum = this.sumSquares[ch] ?? 0
       const meanSquare = channelSum / this.blockSizeSamples
       const weight = CHANNEL_WEIGHTS[ch] ?? 1.0
@@ -477,8 +492,9 @@ class LufsProcessor extends AudioWorkletProcessor {
    */
   private computeEarlyBlockLufs(): number {
     const n = Math.max(1, this.samplesAccumulated)
+    const activeChannels = this.mono ? 1 : this.channels
     let sumWeighted = 0
-    for (let ch = 0; ch < this.channels; ch++) {
+    for (let ch = 0; ch < activeChannels; ch++) {
       const channelSum = this.sumSquares[ch] ?? 0
       const meanSquare = channelSum / n
       const weight = CHANNEL_WEIGHTS[ch] ?? 1.0
@@ -545,43 +561,41 @@ class LufsProcessor extends AudioWorkletProcessor {
   }
 
   /**
-   * Process one raw input sample through the 4× polyphase true-peak filter
-   * (inlined mirror of TruePeakTracker in true-peak.ts). Tracks the running
-   * max |oversampled sample| with a ~3 s decay so the reading tracks recent
-   * peaks. Called once per channel per sample.
+   * Process one raw input sample for a single channel through its independent
+   * 4× polyphase true-peak filter (inlined mirror of TruePeakTracker in
+   * true-peak.ts). Updates `this.tpMaxAbs` across all channels; decay is
+   * stepped once per frame in `process()`.
    *
    * Causality: phases referencing x[i+1]/x[i+2] are finalised only after two
    * more samples arrive (2-sample look-back delay), so each output's ring
    * window is exactly [x[i-2] … x[i+2]] — identical taps to the offline
-   * oversample4x convolution. Evaluating immediately would substitute samples
-   * from 3–4 steps in the past and under-read inter-sample peaks by up to
-   * ~0.8 dB on HF/transient material.
+   * oversample4x convolution.
    */
-  private processTruePeak(x: number): void {
-    this.tpHistory[this.tpHistIdx] = x
-    this.tpHistIdx = (this.tpHistIdx + 1) % this.tpHistory.length
-    this.tpSamplesProcessed++
-    if (this.tpSamplesProcessed < 2) return // earlier outputs are all-zero anyway
+  private processTruePeakChannel(ch: number, x: number): void {
+    const history = this.tpHistory[ch]!
+    const n = history.length
+    const writeIdx = this.tpHistIdx[ch]!
+    history[writeIdx] = x
+    const nextWriteIdx = (writeIdx + 1) % n
+    this.tpHistIdx[ch] = nextWriteIdx
+    const processed = this.tpSamplesProcessed[ch]! + 1
+    this.tpSamplesProcessed[ch] = processed
+    if (processed < 2) return // earlier outputs are all-zero anyway
 
     // Finalise the output for sample i = newestIndex - 2. A tap at absolute
     // index i+offset sits at ring "age" = 2 − offsets[k] from the newest
     // sample (age 0 = newest; the widest phase reaches age 4 = oldest slot).
-    const n = this.tpHistory.length
     for (let p = 0; p < 4; p++) {
       const offs = TP_PHASE_OFFSETS[p]!
       const coeffs = TP_PHASE_COEFFS[p]!
       let sum = 0
       for (let k = 0; k < offs.length; k++) {
         const age = 2 - offs[k]!
-        const hIdx = (this.tpHistIdx - 1 - age + n * 8) % n
-        sum += coeffs[k]! * this.tpHistory[hIdx]!
+        const hIdx = (nextWriteIdx - 1 - age + n * 8) % n
+        sum += coeffs[k]! * history[hIdx]!
       }
       const a = Math.abs(sum)
       if (a > this.tpMaxAbs) this.tpMaxAbs = a
-    }
-    if (++this.tpSamplesSinceDecay >= this.tpDecayInterval) {
-      this.tpSamplesSinceDecay = 0
-      this.tpMaxAbs *= this.tpDecayFactor
     }
   }
 
@@ -613,11 +627,11 @@ class LufsProcessor extends AudioWorkletProcessor {
       if (Number.isFinite(v) && v > LRA_ABSOLUTE_THRESHOLD) gated.push(v)
     }
     if (gated.length < LRA_MIN_BLOCKS) return 0
-    // Relative gate (−10 LU below the gated mean).
+    // Relative gate (−20 LU below the gated mean per EBU Tech 3342).
     let sumPower = 0
     for (const v of gated) sumPower += Math.pow(10, v / 10)
     const meanLufs = 10 * Math.log10(sumPower / gated.length)
-    const relThr = meanLufs - 10
+    const relThr = meanLufs + LRA_RELATIVE_THRESHOLD_OFFSET
     const relGated = gated.filter((l) => l >= relThr)
     if (relGated.length < LRA_MIN_BLOCKS) return 0
     // Percentiles via sort.
@@ -649,9 +663,11 @@ class LufsProcessor extends AudioWorkletProcessor {
     this.blockCount = 0
     // 2.0: reset true-peak + LRA trackers so a source swap (SPA navigation,
     // ad insert) doesn't carry the previous clip's peaks/dynamics forward.
-    this.tpHistory.fill(0)
-    this.tpHistIdx = 0
-    this.tpSamplesProcessed = 0
+    for (let ch = 0; ch < this.channels; ch++) {
+      this.tpHistory[ch]!.fill(0)
+    }
+    this.tpHistIdx.fill(0)
+    this.tpSamplesProcessed.fill(0)
     this.tpMaxAbs = 0
     this.tpSamplesSinceDecay = 0
     this.lraWindow.fill(-Infinity)

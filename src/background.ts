@@ -157,10 +157,17 @@ async function loadSettings(): Promise<void> {
   settings = hydrated.settings
   limiter = hydrated.limiter
   presets = hydrated.presets
-  // Persist the (possibly newly-migrated) version tag so subsequent loads skip
-  // the migration chain. Cheap write; only fires once per SW cold start.
+  // Persist the newly-migrated payload alongside the version tag so subsequent
+  // cold starts skip the migration chain WITHOUT reloading unmigrated legacy
+  // data (writing only `__v` would leave stale fields like ratio=30 or
+  // out-of-range targets untouched in storage).
   if (hydrated.__v !== (result.__v as number | undefined)) {
-    void chrome.storage.local.set({ __v: hydrated.__v })
+    void chrome.storage.local.set({
+      __v: hydrated.__v,
+      settings: hydrated.settings,
+      limiter: hydrated.limiter,
+      presets: hydrated.presets,
+    })
   }
 }
 
@@ -701,8 +708,11 @@ chrome.runtime.onMessage.addListener((message: IncomingMessage, sender, sendResp
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== POPUP_PORT_NAME) return
   popupPorts.add(port)
-  // Send the current snapshot immediately so the popup doesn't start empty.
-  pushStateToPopups()
+  // Wait for storage hydration before sending the initial snapshot so a
+  // cold-woken SW doesn't flash factory defaults before real settings load.
+  void settingsLoaded.then(() => {
+    if (popupPorts.has(port)) pushStateToPopups()
+  })
   port.onDisconnect.addListener(() => {
     popupPorts.delete(port)
   })

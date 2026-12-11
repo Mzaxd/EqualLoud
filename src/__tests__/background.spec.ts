@@ -624,4 +624,34 @@ describe('background service worker (EqualLoud coordinator)', () => {
     expect(state.settings.maxBoostDb).toBe(12)
     expect(state.settings.maxCutDb).toBe(30)
   })
+
+  it('persists the migrated payload alongside __v so legacy fields are not reloaded on next wake', async () => {
+    chrome.storage.local.get.mockResolvedValue({
+      __v: 1,
+      settings: { enabled: true, targetLufs: -50 },
+      limiter: {
+        enabled: true,
+        thresholdDb: -1,
+        kneeDb: 0,
+        ratio: 20,
+        attackMs: 0.7,
+        releaseMs: 150,
+      },
+    })
+    chrome.storage.local.set.mockClear()
+
+    background.resetState()
+    await vi.runOnlyPendingTimersAsync()
+
+    // Migration from v1 → v3 must write back the clamped targetLufs (-36) and
+    // hydrated settings/limiter/presets together with __v: 3, not just __v.
+    expect(chrome.storage.local.set).toHaveBeenCalledWith(
+      expect.objectContaining({
+        __v: 3,
+        settings: expect.objectContaining({ targetLufs: -36 }),
+        limiter: expect.objectContaining({ thresholdDb: -1 }),
+        presets: expect.any(Array),
+      }),
+    )
+  })
 })

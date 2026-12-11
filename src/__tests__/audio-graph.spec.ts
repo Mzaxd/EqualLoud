@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 
-import { canCreateContext, clampLimiter } from '@/content/audio-graph'
+import { canCreateContext, clampLimiter, makeVolumeFallback } from '@/content/audio-graph'
 
 /**
  * canCreateContext() is the gesture-gate that prevents EqualLoud from creating
@@ -87,5 +87,37 @@ describe('clampLimiter', () => {
     expect(clampLimiter(12, [1, 20])).toBe(12)
     expect(clampLimiter(1, [1, 20])).toBe(1)
     expect(clampLimiter(20, [1, 20])).toBe(20)
+  })
+})
+
+describe('makeVolumeFallback', () => {
+  it('leaves element.volume untouched on unity/boost when never attenuated', () => {
+    const el = { volume: 0.4 } as HTMLMediaElement
+    const handle = makeVolumeFallback(el)
+    handle.setGain(0)
+    handle.setGain(6)
+    expect(el.volume).toBe(0.4)
+  })
+
+  it('attenuates relative to captured baseVolume and restores it when returning to 0 dB', () => {
+    const el = { volume: 0.8 } as HTMLMediaElement
+    const handle = makeVolumeFallback(el)
+
+    handle.setGain(-6.0206)
+    expect(el.volume).toBeCloseTo(0.4, 2)
+
+    // Returning to unity (e.g. user clicked Bypass or turned global off) must
+    // restore the original 0.8 instead of leaving the element stuck at 0.4.
+    handle.setGain(0)
+    expect(el.volume).toBeCloseTo(0.8, 5)
+  })
+
+  it('restores baseVolume on dispose()', () => {
+    const el = { volume: 0.7 } as HTMLMediaElement
+    const handle = makeVolumeFallback(el)
+    handle.setGain(-12)
+    expect(el.volume).toBeLessThan(0.3)
+    handle.dispose()
+    expect(el.volume).toBeCloseTo(0.7, 5)
   })
 })

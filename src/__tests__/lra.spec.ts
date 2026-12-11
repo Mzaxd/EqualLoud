@@ -37,6 +37,17 @@ describe('computeLra', () => {
     // so LRA stays small.
     expect(lra).toBeLessThan(3)
   })
+
+  it('uses the EBU Tech 3342 −20 LU relative gate (preserves quiet passages 10–20 LU below mean)', () => {
+    // Half at -12 LUFS, half at -28 LUFS: power mean is ~-14.9 LUFS.
+    // Under the erroneous -10 LU gate (threshold -24.9), every -28 block was
+    // dropped and LRA collapsed to 0. Under the spec -20 LU gate (threshold
+    // -34.9), the -28 blocks are retained and LRA reflects the 16 LU dynamic
+    // span.
+    const dynamic = [...new Array<number>(50).fill(-12), ...new Array<number>(50).fill(-28)]
+    const lra = computeLra(dynamic)
+    expect(lra).toBeCloseTo(16, 1)
+  })
 })
 
 describe('LraTracker', () => {

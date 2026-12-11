@@ -725,11 +725,11 @@ function applyLimiter(node: DynamicsCompressorNode, time: number, settings: Limi
 // Volume-only fallback (PRD §10.5)
 // ---------------------------------------------------------------------------
 
-function makeVolumeFallback(el: HTMLMediaElement): AudioGraphHandle {
+export function makeVolumeFallback(el: HTMLMediaElement): AudioGraphHandle {
   /**
    * The element's volume as the site/user had it, captured the first time we
-   * actually attenuate. Restored on dispose so un-hooking an element doesn't
-   * leave it parked at whatever level EqualLoud last drove.
+   * actually attenuate. Restored on dispose and whenever gain returns to ≥0 dB
+   * so un-hooking or bypassing doesn't leave it parked at a reduced level.
    */
   let baseVolume: number | null = null
   return {
@@ -738,10 +738,16 @@ function makeVolumeFallback(el: HTMLMediaElement): AudioGraphHandle {
     // "set el.volume = dbToGain(0) = 1" would stomp the site's own slider
     // (e.g. Netflix volume pinned to max) or blast a site-restored low
     // volume during the pre-gesture lazy phase. Unity-or-boost is therefore
-    // a no-op; only decisions below 0 dB touch el.volume, scaled off base so
-    // a page-set 30% stays 30%-shaped under EqualLoud attenuation.
+    // a no-op when unattenuated; if we previously attenuated, returning to
+    // ≥0 dB restores the captured baseVolume and releases it.
     setGain(gainDb: number) {
-      if (gainDb >= 0) return
+      if (gainDb >= 0) {
+        if (baseVolume !== null) {
+          el.volume = baseVolume
+          baseVolume = null
+        }
+        return
+      }
       if (baseVolume === null) baseVolume = el.volume
       const linear = dbToGain(gainDb)
       el.volume = Math.max(0, Math.min(1, baseVolume * linear))
