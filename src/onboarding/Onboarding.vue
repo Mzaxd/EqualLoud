@@ -47,6 +47,18 @@ function finish(): void {
   }
 }
 
+function openOptions(): void {
+  if (typeof chrome !== 'undefined' && chrome.runtime?.openOptionsPage) {
+    void chrome.runtime.openOptionsPage()
+  }
+}
+
+function onKeydown(e: KeyboardEvent): void {
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  if (e.key === 'ArrowRight' && step.value < steps.length - 1) step.value++
+  else if (e.key === 'ArrowLeft' && step.value > 0) step.value--
+}
+
 function toggleLocale(): void {
   // Pin the user's manual choice so the extension stops following system lang.
   settings.setLocale(locale.value === 'zh_CN' ? 'en' : 'zh_CN')
@@ -58,35 +70,51 @@ function toggleLocale(): void {
 // language and showed the wrong label after the first switch).
 const langLabel = computed(() => (locale.value === 'zh_CN' ? 'EN' : '中'))
 
-// --- interactive A/B audio demo (100% local Web Audio synthesis) --------------
+// --- interactive A/B audio demo (100% local real audio clips) ----------------
 type DemoClip = 'loud' | 'quiet' | null
 const activeClip = ref<DemoClip>(null)
 const demoBalanced = ref(true)
 
+const DEMO_URLS: Record<'loud' | 'quiet', string> = {
+  loud: 'audio/demo-loud.ogg',
+  quiet: 'audio/demo-quiet.ogg',
+}
+
 let demoCtx: AudioContext | null = null
 let demoGain: GainNode | null = null
-let demoOscs: OscillatorNode[] = []
-let demoStopTimer: number | null = null
+let demoLimiter: DynamicsCompressorNode | null = null
+let demoSource: AudioBufferSourceNode | null = null
+let playSeq = 0
+const demoBuffers: Partial<Record<'loud' | 'quiet', AudioBuffer>> = {}
+
+function resolveAssetUrl(relPath: string): string {
+  if (typeof chrome !== 'undefined' && chrome.runtime?.getURL) {
+    return chrome.runtime.getURL(relPath)
+  }
+  return `/${relPath}`
+}
 
 function demoTargetGain(clip: 'loud' | 'quiet', balanced: boolean): number {
-  if (balanced) return 0.22 // both clips converge to one comfortable level (~−14 LUFS feel)
-  return clip === 'loud' ? 0.62 : 0.055 // ~21 dB swing when unbalanced
+  // demo-loud.ogg is mastered at ~-8.5 LUFS; demo-quiet.ogg at ~-26.4 LUFS.
+  // When balanced toward -14 LUFS: attenuate loud by -5.5 dB (~0.53),
+  // boost quiet by +12.4 dB (~4.17, peak-protected by demoLimiter).
+  if (balanced) return clip === 'loud' ? 0.53 : 4.17
+  return 0.95
 }
 
 function stopDemo(): void {
-  if (demoStopTimer !== null) {
-    window.clearTimeout(demoStopTimer)
-    demoStopTimer = null
-  }
-  for (const osc of demoOscs) {
+  playSeq++
+  if (demoSource) {
+    const src = demoSource
+    demoSource = null
+    src.onended = null
     try {
-      osc.stop()
-      osc.disconnect()
+      src.stop()
+      src.disconnect()
     } catch {
       /* already stopped */
     }
   }
-  demoOscs = []
   if (demoGain) {
     try {
       demoGain.disconnect()
@@ -98,48 +126,80 @@ function stopDemo(): void {
   activeClip.value = null
 }
 
-function playDemo(clip: 'loud' | 'quiet'): void {
+async function loadDemoBuffer(
+  clip: 'loud' | 'quiet',
+  ctx: AudioContext,
+): Promise<AudioBuffer | null> {
+  const cached = demoBuffers[clip]
+  if (cached) return cached
+  try {
+    const res = await fetch(resolveAssetUrl(DEMO_URLS[clip]))
+    if (!res.ok) return null
+    const arrayBuf = await res.arrayBuffer()
+    const decoded = await ctx.decodeAudioData(arrayBuf)
+    demoBuffers[clip] = decoded
+    return decoded
+  } catch {
+    return null
+  }
+}
+
+async function playDemo(clip: 'loud' | 'quiet'): Promise<void> {
   if (activeClip.value === clip) {
     stopDemo()
     return
   }
   stopDemo()
+  const seq = playSeq
+  activeClip.value = clip
+
   if (typeof AudioContext === 'undefined') return
   if (!demoCtx || demoCtx.state === 'closed') {
     demoCtx = new AudioContext()
+    demoLimiter = null
   }
   void demoCtx.resume().catch(() => {})
+
+  if (!demoLimiter) {
+    const limiter = demoCtx.createDynamicsCompressor()
+    limiter.threshold.value = -1.5
+    limiter.knee.value = 0
+    limiter.ratio.value = 20
+    limiter.attack.value = 0.002
+    limiter.release.value = 0.08
+    limiter.connect(demoCtx.destination)
+    demoLimiter = limiter
+  }
+
+  const buffer = await loadDemoBuffer(clip, demoCtx)
+  if (!buffer || seq !== playSeq || demoCtx.state === 'closed') return
 
   const gain = demoCtx.createGain()
   const now = demoCtx.currentTime
   const target = demoTargetGain(clip, demoBalanced.value)
   gain.gain.setValueAtTime(0.0001, now)
   gain.gain.exponentialRampToValueAtTime(target, now + 0.04)
-  gain.connect(demoCtx.destination)
+  gain.connect(demoLimiter)
   demoGain = gain
 
-  // Synthesize two distinct timbres: bright chord for "loud ad", warm low chord
-  // for "quiet podcast" — 100% offline, zero network assets.
-  const freqs = clip === 'loud' ? [330, 440, 659.25] : [196, 293.66]
-  const type: OscillatorType = clip === 'loud' ? 'triangle' : 'sine'
-  demoOscs = freqs.map((f) => {
-    const osc = demoCtx!.createOscillator()
-    osc.type = type
-    osc.frequency.setValueAtTime(f, now)
-    osc.connect(gain)
-    osc.start(now)
-    return osc
-  })
-  activeClip.value = clip
-  // Auto-stop after 4 seconds so it never drones on forever.
-  demoStopTimer = window.setTimeout(() => stopDemo(), 4000)
+  const src = demoCtx.createBufferSource()
+  src.buffer = buffer
+  src.connect(gain)
+  src.onended = () => {
+    if (demoSource === src) {
+      demoSource = null
+      activeClip.value = null
+    }
+  }
+  demoSource = src
+  src.start(now)
 }
 
 function toggleDemoBalance(): void {
   demoBalanced.value = !demoBalanced.value
   if (activeClip.value && demoGain && demoCtx) {
     const target = demoTargetGain(activeClip.value, demoBalanced.value)
-    demoGain.gain.setTargetAtTime(target, demoCtx.currentTime, 0.05)
+    demoGain.gain.setTargetAtTime(target, demoCtx.currentTime, 0.06)
   }
 }
 
@@ -152,7 +212,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="onb">
+  <div class="onb" tabindex="-1" @keydown="onKeydown">
     <header class="onb-top">
       <span class="wordmark">Equal<b>Loud</b></span>
       <button class="lang" type="button" @click="toggleLocale">{{ langLabel }}</button>
@@ -186,7 +246,7 @@ onUnmounted(() => {
         <a
           v-if="step === 1"
           class="privacy"
-          href="https://github.com/mzaxd/EqualLoud/blob/main/PRIVACY.md"
+          href="https://mzaxd.github.io/EqualLoud/privacy.html"
           target="_blank"
           rel="noopener noreferrer"
         >
@@ -213,9 +273,15 @@ onUnmounted(() => {
               type="button"
               class="demo-clip"
               :class="{ playing: activeClip === 'loud' }"
+              :aria-pressed="activeClip === 'loud'"
               @click="playDemo('loud')"
             >
-              <span>{{ t('onboarding.demoLoud') }}</span>
+              <span class="demo-clip-label">
+                <span class="demo-icon" aria-hidden="true">{{
+                  activeClip === 'loud' ? '■' : '▶'
+                }}</span>
+                <span>{{ t('onboarding.demoLoud') }}</span>
+              </span>
               <span class="demo-bar">
                 <span
                   class="demo-fill loud"
@@ -227,9 +293,15 @@ onUnmounted(() => {
               type="button"
               class="demo-clip"
               :class="{ playing: activeClip === 'quiet' }"
+              :aria-pressed="activeClip === 'quiet'"
               @click="playDemo('quiet')"
             >
-              <span>{{ t('onboarding.demoQuiet') }}</span>
+              <span class="demo-clip-label">
+                <span class="demo-icon" aria-hidden="true">{{
+                  activeClip === 'quiet' ? '■' : '▶'
+                }}</span>
+                <span>{{ t('onboarding.demoQuiet') }}</span>
+              </span>
               <span class="demo-bar">
                 <span
                   class="demo-fill quiet"
@@ -239,6 +311,12 @@ onUnmounted(() => {
             </button>
           </div>
         </div>
+
+        <ul v-if="step === 2" class="tips-box">
+          <li>{{ t('onboarding.step3TipPin') }}</li>
+          <li>{{ t('onboarding.step3TipReload') }}</li>
+          <li>{{ t('onboarding.step3TipKeys') }}</li>
+        </ul>
       </section>
 
       <div class="dots">
@@ -261,6 +339,9 @@ onUnmounted(() => {
       <button v-if="step > 0" class="btn ghost" type="button" @click="back">
         {{ t('onboarding.back') }}
       </button>
+      <button v-if="step === steps.length - 1" class="btn ghost" type="button" @click="openOptions">
+        {{ t('onboarding.openOptions') }}
+      </button>
       <button class="btn primary" type="button" @click="next">
         {{ step === steps.length - 1 ? t('onboarding.getStarted') : t('onboarding.next') }}
       </button>
@@ -275,6 +356,10 @@ onUnmounted(() => {
   flex-direction: column;
   background: linear-gradient(180deg, oklch(23% 0.015 52), var(--bg));
   color: var(--fg);
+}
+
+.onb:focus {
+  outline: none;
 }
 
 .onb-top {
@@ -443,6 +528,38 @@ onUnmounted(() => {
 .demo-clip:hover,
 .demo-clip.playing {
   border-color: var(--honey);
+}
+
+.demo-clip-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.demo-icon {
+  font-size: 9px;
+  color: var(--honey);
+  line-height: 1;
+}
+
+.tips-box {
+  width: 100%;
+  max-width: 440px;
+  margin-top: 8px;
+  padding: 14px 18px 14px 30px;
+  border: 1px solid var(--hair);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.tips-box li::marker {
+  color: var(--honey);
 }
 
 .demo-bar {

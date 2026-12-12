@@ -1,0 +1,21 @@
+/**
+ * Shared base reset for EqualLoud extension surfaces.
+ * Loaded after tokens.css and fonts.css so every entry (popup, options,
+ * onboarding) starts with box-sizing, zero body margin, and the bundled UI
+ * font without needing unscoped resets inside individual Vue SFCs.
+ */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-ui);
+  color: var(--fg);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}

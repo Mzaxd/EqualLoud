@@ -2,6 +2,7 @@
 // tabs store (no SW state needed on the welcome screen).
 import '../styles/tokens.css'
 import '../styles/fonts.css'
+import '../styles/base.css'
 
 import { createPinia } from 'pinia'
 import piniaPluginPersistedstate from 'pinia-plugin-persistedstate'
