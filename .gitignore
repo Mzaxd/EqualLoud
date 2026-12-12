@@ -49,3 +49,7 @@ e2e-report/
 
 # Promo video workspace (hyperframes, has its own node_modules)
 video/
+
+# Eval local audio samples & generated HTML diagnostic reports
+eval/audio-samples/
+eval/reports/

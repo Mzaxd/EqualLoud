@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 
 import {
+  MediaManager,
   pickPrimaryMedia,
   queryAllMediaElements,
   shouldAttach,
@@ -167,5 +168,47 @@ describe('queryAllMediaElements (Shadow DOM discovery)', () => {
     expect(seenRoots).toContain(shadow)
 
     document.body.innerHTML = ''
+  })
+
+  it('forwards non-composed play and loadstart events from nested Shadow DOM trees', async () => {
+    document.body.innerHTML = ''
+    const host = document.createElement('div')
+    const outer = host.attachShadow({ mode: 'open' })
+    const innerHost = document.createElement('div')
+    outer.appendChild(innerHost)
+    const inner = innerHost.attachShadow({ mode: 'open' })
+    const shadowAudio = document.createElement('audio')
+    inner.appendChild(shadowAudio)
+    document.body.appendChild(host)
+
+    const resetLufs = vi.fn()
+    const dispose = vi.fn()
+    const onMediaPlay = vi.fn()
+    const manager = new MediaManager(() => ({
+      setGain: vi.fn(),
+      setResponseScale: vi.fn(),
+      setLimiter: vi.fn(),
+      onLufs: () => () => {},
+      resetLufs,
+      dispose,
+    }))
+    manager.onMediaPlay = onMediaPlay
+    manager.start()
+    try {
+      resetLufs.mockClear()
+
+      shadowAudio.dispatchEvent(new Event('play', { bubbles: false, composed: false }))
+      expect(onMediaPlay).toHaveBeenCalledWith(shadowAudio)
+
+      shadowAudio.dispatchEvent(new Event('loadstart', { bubbles: false, composed: false }))
+      expect(resetLufs).toHaveBeenCalledTimes(1)
+    } finally {
+      manager.stop()
+      document.body.innerHTML = ''
+    }
+
+    shadowAudio.dispatchEvent(new Event('play', { bubbles: false, composed: false }))
+    expect(onMediaPlay).toHaveBeenCalledTimes(1)
+    expect(dispose).toHaveBeenCalledTimes(1)
   })
 })

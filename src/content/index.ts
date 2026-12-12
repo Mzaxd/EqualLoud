@@ -229,7 +229,12 @@ function startEqualLoud(): void {
     }
   })
 
-  // Start watching the DOM.
+  // Start watching the DOM and catch Shadow DOM play events (composed: false).
+  const onMediaPlay = () => {
+    ensureContextAndUpgrade()
+    ensureHeartbeatRunning()
+  }
+  manager.onMediaPlay = () => onMediaPlay()
   manager.start()
 
   // Session-restore / late-injection recovery: if the content script injected
@@ -275,10 +280,6 @@ function startEqualLoud(): void {
   // play (e.g. clicking a page's own play button) is also a valid activation,
   // and ensureContextAndUpgrade is idempotent, so firing it repeatedly is free.
   const handshake = () => ensureContextAndUpgrade()
-  const onMediaPlay = () => {
-    ensureContextAndUpgrade()
-    ensureHeartbeatRunning()
-  }
   window.addEventListener('pointerdown', handshake, { once: true })
   window.addEventListener('keydown', handshake, { once: true })
   document.addEventListener('play', onMediaPlay, { capture: true })

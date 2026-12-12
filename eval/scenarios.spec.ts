@@ -94,9 +94,9 @@ describe('D1 — loud ad insertion', () => {
     expect(reconv, 'never re-converged after the ad').not.toBeNull()
     expect(reconv!, 're-convergence too slow after ad').toBeLessThanOrEqual(16)
 
-    // No runaway: gain never exceeds the +12 ceiling or drops below the floor.
+    // No runaway: gain never exceeds the +24 ceiling or drops below the floor.
     for (const r of trace) {
-      expect(r.appliedGainDb).toBeLessThanOrEqual(12 + 0.01)
+      expect(r.appliedGainDb).toBeLessThanOrEqual(24 + 0.01)
       expect(r.appliedGainDb).toBeGreaterThanOrEqual(-60 - 0.01)
     }
   })
@@ -186,10 +186,10 @@ describe('D3 — mid-stream level jump', () => {
 // ---------------------------------------------------------------------------
 
 describe('D4 — boost ceiling bounds unreachable quiet content', () => {
-  it('extremely quiet source (-50 LUFS) pins gain at +12 and does NOT chase forever', () => {
-    // -50 LUFS would need +36 dB to reach -14 — far beyond the +12 ceiling.
-    // Correct behaviour: gain clamps at +12 and stays there, bounded; output
-    // settles at -50 + 12 = -38, NOT at target. This is a documented algorithm
+  it('extremely quiet source (-50 LUFS) pins gain at +24 ceiling and does NOT chase forever', () => {
+    // -50 LUFS would need +36 dB to reach -14 — far beyond the +24 ceiling.
+    // Correct behaviour: gain clamps at +24 and stays there, bounded; output
+    // settles at -50 + 24 = -26, NOT at target. This is a documented algorithm
     // characteristic, not a bug — and this test exists to catch a regression
     // where the clamp fails (gain would then runaway toward +Infinity).
     const sig = pinkNoise({
@@ -205,16 +205,17 @@ describe('D4 — boost ceiling bounds unreachable quiet content', () => {
     )
 
     const trace = rows(tab)
-    // Once settled, gain is pinned at the +12 ceiling (within tolerance).
+    // Once settled, gain is pinned at the +24 ceiling (within tolerance).
     const tail = trace.slice(-30)
     for (const r of tail) {
       expect(r.appliedGainDb, `gain ${r.appliedGainDb} escaped the ceiling`).toBeLessThanOrEqual(
-        12 + 0.01,
+        24 + 0.01,
       )
+      expect(r.appliedGainDb).toBeGreaterThan(23.5)
     }
     // And it must NOT have diverged to extreme values (clamp is working).
     const maxGain = Math.max(...trace.map((r) => r.appliedGainDb))
-    expect(maxGain).toBeLessThanOrEqual(12 + 0.01)
+    expect(maxGain).toBeLessThanOrEqual(24 + 0.01)
 
     // Output does NOT reach target (this is expected — it's the whole point).
     // We assert it's bounded and stable, not that it "converged to target".

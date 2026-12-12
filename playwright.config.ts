@@ -1,19 +1,10 @@
-import { dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
 import { defineConfig, devices } from '@playwright/test'
-
-const __dirname = dirname(fileURLToPath(import.meta.url))
 
 /**
  * Playwright config for EqualLoud E2E.
  *
- * Key detail: MV3 extensions only load under a *persistent* context launched
- * with `channel: 'chromium'` (the new headless mode that runs real Chrome).
- * The old headless shell does NOT support extensions. See e2e/fixtures.ts for
- * the launchPersistentContext call that wires `--load-extension`.
- *
- * https://playwright.dev/docs/chrome-extensions
+ * Splits normal E2E from `autoplay-strict.spec.ts`, which launches Chromium
+ * under `--autoplay-policy=document-user-activation-required`.
  */
 export default defineConfig({
   testDir: './e2e',
@@ -25,7 +16,6 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 15_000 },
   use: {
-    // Capture evidence on failure so we can report what the popup/badge looked like.
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
@@ -34,11 +24,20 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium-extension',
+      testIgnore: /autoplay-strict\.spec\.ts/,
       use: {
-        // The new headless mode = real Chrome, the only headless channel that
-        // supports loading MV3 extensions.
         channel: 'chromium',
         headless: true,
+        ...devices['Desktop Chrome'],
+      },
+    },
+    {
+      name: 'chromium-strict-autoplay',
+      testMatch: /autoplay-strict\.spec\.ts/,
+      use: {
+        channel: 'chromium',
+        headless: true,
+        strictAutoplay: true,
         ...devices['Desktop Chrome'],
       },
     },

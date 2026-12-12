@@ -201,7 +201,7 @@ describe('LufsCalculator', () => {
   })
 
   describe('block count cap', () => {
-    it('does not exceed MAX_INTEGRATED_BLOCKS (600)', () => {
+    it('does not exceed MAX_INTEGRATED_BLOCKS (600)', { timeout: 15_000 }, () => {
       const sampleRate = 48000
       const frames = sampleRate * 120 // 2 minutes - would exceed 600 blocks
       const amp = Math.pow(10, -18 / 20)

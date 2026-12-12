@@ -143,11 +143,15 @@ export function queryAllMediaElements(
  */
 export class MediaManager {
   private readonly handles = new Map<HTMLMediaElement, AudioGraphHandle>()
-  private readonly observedRoots = new WeakSet<ShadowRoot>()
+  private readonly observedRoots = new Set<ShadowRoot>()
   private readonly observer: MutationObserver
   private primary: HTMLMediaElement | null = null
+  private lastHandledEvent: Event | null = null
+  private stopped = false
   /** Called whenever the primary media element changes (may be null). */
   onPrimaryChange: ((primary: HTMLMediaElement | null) => void) | null = null
+  /** Called on capture-phase `play`/`playing` (including inside Shadow DOM). */
+  onMediaPlay: ((el: HTMLMediaElement) => void) | null = null
 
   /**
    * Document-level delegate for media events that change which element is
@@ -158,6 +162,8 @@ export class MediaManager {
    * recycling without re-binding.
    */
   private readonly onMediaEvent = (ev: Event): void => {
+    if (ev === this.lastHandledEvent) return
+    this.lastHandledEvent = ev
     const el = ev.target as HTMLMediaElement | null
     if (!el || !this.handles.has(el)) return
     // A new source loaded into an existing media element (SPA video swap,
@@ -175,6 +181,9 @@ export class MediaManager {
     // A cheap repick — no DOM query, no attach/detach — so firing on every
     // play/pause is fine even on Reels/Douyin where these fire constantly.
     this.repickPrimary()
+    if (ev.type === 'play' || ev.type === 'playing') {
+      this.onMediaPlay?.(el)
+    }
   }
 
   constructor(private readonly attach: (el: HTMLMediaElement) => AudioGraphHandle | null) {
@@ -203,6 +212,7 @@ export class MediaManager {
           rescanQueued = false
           const shouldRepick = pendingRepick
           pendingRepick = false
+          if (this.stopped) return
           this.rescan()
           if (shouldRepick) this.repickPrimary()
         })
@@ -212,6 +222,7 @@ export class MediaManager {
 
   /** Begin watching. Performs an initial scan. */
   start(): void {
+    this.stopped = false
     this.rescan()
     this.observer.observe(document.documentElement, {
       childList: true,
@@ -228,10 +239,17 @@ export class MediaManager {
   }
 
   stop(): void {
+    this.stopped = true
     this.observer.disconnect()
     for (const type of MEDIA_REPICK_EVENTS) {
       document.removeEventListener(type, this.onMediaEvent, { capture: true })
     }
+    for (const sr of this.observedRoots) {
+      for (const type of MEDIA_REPICK_EVENTS) {
+        sr.removeEventListener(type, this.onMediaEvent, { capture: true })
+      }
+    }
+    this.observedRoots.clear()
     for (const handle of this.handles.values()) handle.dispose()
     this.handles.clear()
     this.primary = null
@@ -263,6 +281,9 @@ export class MediaManager {
         attributes: true,
         attributeFilter: ['src'],
       })
+      for (const type of MEDIA_REPICK_EVENTS) {
+        sr.addEventListener(type, this.onMediaEvent, { capture: true })
+      }
     })
 
     // Detach elements no longer present.

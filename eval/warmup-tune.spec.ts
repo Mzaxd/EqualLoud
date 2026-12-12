@@ -31,9 +31,8 @@ const TRUST_GRID = [2, 3, 4, 6]
 
 type Row = { label: string; rise?: number; cap?: number; trust?: number; cost: number }
 
-function costOf(p: BalanceSimParams): number {
-  return evaluateCandidate(p, buildTuneSuite()).totalCost
-
+function costOf(p: BalanceSimParams, suite: ReturnType<typeof buildTuneSuite>): number {
+  return evaluateCandidate(p, suite).totalCost
 }
 
 describe('warm-up calibration report', () => {
@@ -43,68 +42,73 @@ describe('warm-up calibration report', () => {
   const CALIBRATION_TIMEOUT_MS = 600_000
 
   it('prints baseline vs default-enabled vs grid winners', async () => {
+    const suite = buildTuneSuite()
     const rows: Row[] = []
 
     rows.push({
       label: 'baseline (both mechanisms off)',
-      cost: costOf({ ...PRODUCTION_DEFAULTS }),
+      cost: costOf({ ...PRODUCTION_DEFAULTS }, suite),
     })
     rows.push({
       label: 'enabled defaults (rate=20 cap=10 trust=4)',
-      rise: 20, cap: 10, trust: 4,
-      cost: costOf({ ...PRODUCTION_DEFAULTS, maxRiseDbPerSec: 20, warmupBoostCapDb: 10, warmupFullTrustBlocks: 4 }),
+      rise: 20,
+      cap: 10,
+      trust: 4,
+      cost: costOf(
+        { ...PRODUCTION_DEFAULTS, maxRiseDbPerSec: 20, warmupBoostCapDb: 10, warmupFullTrustBlocks: 4 },
+        suite,
+      ),
     })
 
     let best: Row | null = null
-    for (const rise of RISE_GRID) {
-      for (const cap of CAP_GRID) {
-        for (const trust of TRUST_GRID) {
-          const cost = costOf({
-            ...PRODUCTION_DEFAULTS,
-            maxRiseDbPerSec: rise,
-            warmupBoostCapDb: cap,
-            warmupFullTrustBlocks: trust,
-          })
-          const row: Row = { label: `grid`, rise, cap, trust, cost }
-          if (!best || cost < best.cost) best = row
-          // Each candidate is a CPU-synchronous simulation run; the whole grid
-          // blocks the worker >60 s, which trips vitest's internal RPC
-          // heartbeat ("Timeout calling onTaskUpdate", run 33084777827). Yield
-          // between candidates so the worker can answer it.
-          await new Promise((r) => setTimeout(r, 0))
+    if (process.env.TUNE_REPORT) {
+      for (const rise of RISE_GRID) {
+        for (const cap of CAP_GRID) {
+          for (const trust of TRUST_GRID) {
+            const cost = costOf(
+              {
+                ...PRODUCTION_DEFAULTS,
+                maxRiseDbPerSec: rise,
+                warmupBoostCapDb: cap,
+                warmupFullTrustBlocks: trust,
+              },
+              suite,
+            )
+            const row: Row = { label: `grid`, rise, cap, trust, cost }
+            if (!best || cost < best.cost) best = row
+            await new Promise((r) => setTimeout(r, 0))
+          }
         }
       }
-    }
-    rows.push(best!)
-
-    console.table(rows)
-    // 启用机制后总成本"应"不劣于关闭时的基线。标定（2026-08）证明这是结构性
-    // 不可能：sim 的 overshoot 指标只能看到 ~0.02 LU 节省，而 rise-slew 在安静
-    // 场景（B1/D4/S1）必然多花 ≥0.4 s 收敛时间，任何合理权重都无法翻转。
-    // 因此降级为 warn 记录回归量；采纳规则走「否则保持初值」分支。另用下方
-    // 护栏断言守护真正近乎免费的 warm-up cap 机制。
-    if (best!.cost > rows[0]!.cost) {
-      console.warn(
-        '[warmup-tune] full mechanisms regress vs baseline by',
-        (best!.cost - rows[0]!.cost).toFixed(3),
-        '; keeping initial constants (rate=20 cap=10 trust=4).',
-      )
-    } else {
-      expect(best!.cost).toBeLessThanOrEqual(rows[0]!.cost)
+      rows.push(best!)
+      console.table(rows)
+      if (best!.cost > rows[0]!.cost) {
+        console.warn(
+          '[warmup-tune] full mechanisms regress vs baseline by',
+          (best!.cost - rows[0]!.cost).toFixed(3),
+          '; keeping initial constants (rate=20 cap=10 trust=4).',
+        )
+      } else {
+        expect(best!.cost).toBeLessThanOrEqual(rows[0]!.cost)
+      }
     }
 
     // Guard-rail: the warm-up boost cap on its own (no rise slew) must stay
     // within ~2% of the both-off baseline — it is the mechanism that shapes
     // startup overshoot at almost no convergence-latency cost.
-    const capOnly = costOf({
-      ...PRODUCTION_DEFAULTS,
-      warmupBoostCapDb: 10,
-      warmupFullTrustBlocks: 4,
-    })
+    const capOnly = costOf(
+      {
+        ...PRODUCTION_DEFAULTS,
+        warmupBoostCapDb: 10,
+        warmupFullTrustBlocks: 4,
+      },
+      suite,
+    )
     expect(capOnly).toBeLessThan(rows[0]!.cost * 1.02)
   }, CALIBRATION_TIMEOUT_MS)
 
   it('differentiates legacy (slew off) vs default (slew on) smoother shapes', () => {
+    const suite = buildTuneSuite()
     // Cheap differential check: the same PRODUCTION_DEFAULTS decision params,
     // simulated per scenario with the legacy gainSmoother shape (no
     // maxRiseDbPerSec ⇒ decision-path slew disabled) vs the default shape.
@@ -115,7 +119,7 @@ describe('warm-up calibration report', () => {
     }
 
     const suiteCostWith = (smoother: GainSmootherParams): number => {
-      const scenarioInputs = buildTuneSuite().map((sc) => ({
+      const scenarioInputs = suite.map((sc) => ({
         scenario: sc.name,
         target: sc.scoreTarget ?? sc.target,
         results: runBalanceSim(

@@ -14,12 +14,7 @@
  * document, no tabCapture.
  */
 
-import {
-  computeBalanceGains,
-  DEFAULT_BALANCE_PARAMS,
-  shouldThrottleBalance,
-  type BalanceableTab,
-} from '@/audio/balance'
+import { shouldThrottleBalance, type GainDecision } from '@/audio/balance'
 import {
   ALARM_SCAN_PERIOD_MIN,
   DEFAULT_LIMITER_SETTINGS,
@@ -39,6 +34,7 @@ import {
   STRENGTH_MIN_PCT,
   UNINSTALL_SURVEY_URL,
 } from '@/audio/config'
+import { AdaptiveLoudnessController } from '@/audio/controller'
 import {
   isNotification,
   POPUP_PORT_NAME,
@@ -85,6 +81,16 @@ interface FrameReading {
   updatedAt: number
 }
 const tabFrames = new Map<number, Map<number, FrameReading>>()
+const tabControllers = new Map<number, AdaptiveLoudnessController>()
+
+function getOrCreateController(tabId: number): AdaptiveLoudnessController {
+  let ctl = tabControllers.get(tabId)
+  if (!ctl) {
+    ctl = new AdaptiveLoudnessController()
+    tabControllers.set(tabId, ctl)
+  }
+  return ctl
+}
 
 let settings: Settings = {
   enabled: true,
@@ -374,6 +380,9 @@ function ensureTab(
     }
     refreshTabSiteStatus(tab)
     tabs.set(tabId, tab)
+    if (typeof seedGain === 'number' && Number.isFinite(seedGain)) {
+      getOrCreateController(tabId).seedGain(seedGain)
+    }
   } else {
     if (title) tab.title = title
     if (url) tab.url = url
@@ -386,6 +395,7 @@ function ensureTab(
 function removeTab(tabId: number): void {
   tabs.delete(tabId)
   tabFrames.delete(tabId)
+  tabControllers.delete(tabId)
   // Keep the strike counter from leaking entries for tabs we already dropped.
   pingFailures.delete(tabId)
 }
@@ -401,12 +411,15 @@ async function balanceOnce(): Promise<void> {
 
   const eff = getEffectiveBalanceConfig()
 
-  // Partition tabs: balanced ones feed the decision; bypassed (manual A/B or
-  // persistent per-site rule) get unity. LUFS measurement keeps running so
-  // re-enabling snaps to the right gain without a cold start.
-  const inputs: BalanceableTab[] = []
-  const perSiteOverrideTabs: Array<{ tab: BalanceableTab; targetLufs: number }> = []
+  // Partition tabs: balanced ones feed the adaptive controller; bypassed
+  // (manual A/B or persistent per-site rule) get unity. LUFS measurement keeps
+  // running so re-enabling snaps to the right gain without a cold start.
+  const decisions: GainDecision[] = []
   const bypassed: number[] = []
+  const nowMs = Date.now()
+  const strength = eff.strengthPct / 100
+  const minGainDb = -eff.maxCutDb
+
   for (const t of tabs.values()) {
     const verdict = isSiteBalanced(t.url, siteRuleMode, siteRules)
     t.hostname = verdict.hostname ?? undefined
@@ -416,30 +429,30 @@ async function balanceOnce(): Promise<void> {
       bypassed.push(t.tabId)
       continue
     }
-    const item: BalanceableTab = {
-      tabId: t.tabId,
-      isCapturing: t.isCapturing,
+    if (!t.isCapturing) continue
+
+    const targetLufs =
+      !settings.nightMode && verdict.matchedRule?.targetLufs !== undefined
+        ? verdict.matchedRule.targetLufs
+        : eff.targetLufs
+
+    const gainDb = getOrCreateController(t.tabId).update({
+      nowMs,
       shortTerm: t.shortTerm,
       blockCount: t.blockCount,
-      // Per-tab ceiling (hard bound since 1.0) further capped by the effective
-      // boost ceiling — the tab bound stays as a defence against corrupt state.
+      momentary: t.momentary,
+      integrated: t.integrated,
+      truePeakDb: t.truePeakDb,
+      lra: t.lra,
       maxGainDb: Math.min(t.maxGainDb, eff.maxBoostDb),
-    }
-    if (!settings.nightMode && verdict.matchedRule?.targetLufs !== undefined) {
-      perSiteOverrideTabs.push({ tab: item, targetLufs: verdict.matchedRule.targetLufs })
-    } else {
-      inputs.push(item)
-    }
-  }
-
-  const commonParams = {
-    ...DEFAULT_BALANCE_PARAMS,
-    minGainDb: -eff.maxCutDb,
-    strength: eff.strengthPct / 100,
-  }
-  const decisions = computeBalanceGains(inputs, eff.targetLufs, commonParams)
-  for (const { tab, targetLufs } of perSiteOverrideTabs) {
-    decisions.push(...computeBalanceGains([tab], targetLufs, commonParams))
+      minGainDb,
+      strength,
+      targetLufs,
+      limiterCeilingDb: limiter.thresholdDb,
+      responseSpeed: eff.responseSpeed,
+      nightMode: settings.nightMode,
+    })
+    decisions.push({ tabId: t.tabId, gainDb })
   }
 
   // Append unity-gain decisions for bypassed tabs so they're driven to 0 dB
@@ -862,9 +875,13 @@ async function handleNotification(
         tabFrames.set(senderTabId, frames)
       }
       const prev = frames.get(frameId)
+      const nextBlockCount = message.blockCount ?? 0
+      if (prev && nextBlockCount < prev.blockCount) {
+        tabControllers.get(senderTabId)?.reset()
+      }
       frames.set(frameId, {
         shortTerm: message.shortTerm ?? -Infinity,
-        blockCount: message.blockCount ?? 0,
+        blockCount: nextBlockCount,
         momentary:
           message.momentary !== undefined ? message.momentary : (prev?.momentary ?? -Infinity),
         integrated:
@@ -1182,6 +1199,7 @@ void scanTabs().catch((err) => log.error('initial scan failed', err))
 export function resetState(): void {
   tabs.clear()
   tabFrames.clear()
+  tabControllers.clear()
   seenBalancedTabs.clear()
   settings = {
     enabled: true,
@@ -1216,8 +1234,8 @@ export function seedTab(tab: Partial<TabState> & { tabId: number }): TabState {
     blockCount: 50,
     // 2.0 Pro measurements: sensible test defaults so seeded tabs render full
     // data without each test having to specify them.
-    momentary: -14,
-    integrated: -14,
+    momentary: tab.shortTerm ?? -14,
+    integrated: tab.shortTerm ?? -14,
     truePeakDb: -1,
     lra: 7,
     appliedGainDb: 0,

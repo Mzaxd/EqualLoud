@@ -130,7 +130,8 @@ export function printTrace(report: ScenarioReport): void {
 
     const rows = 9
     const step = (hi - lo) / (rows - 1)
-    const colFor = (v: number) => Math.round(((rows - 1) * (v - lo)) / (hi - lo))
+    const colFor = (v: number) =>
+      Math.max(0, Math.min(rows - 1, Math.round(((rows - 1) * (hi - v)) / (hi - lo))))
 
     console.log(`\n  ${BOLD}${report.scenario} / ${name}${RESET}  (target ${target} LUFS)`)
     const targetCol = colFor(target)

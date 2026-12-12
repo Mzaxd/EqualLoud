@@ -34,6 +34,10 @@ export default [
     'node_modules',
     'dist',
     'release',
+    'coverage',
+    'e2e-report',
+    'test-results',
+    'playwright-report',
     // Standalone build scripts use CommonJS (sharp/fs in a .cjs context) — the
     // no-require-import rule does not apply to them and they are not shipped.
     'scripts/*.cjs',
