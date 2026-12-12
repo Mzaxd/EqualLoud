@@ -212,3 +212,172 @@ describe('queryAllMediaElements (Shadow DOM discovery)', () => {
     expect(dispose).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('MediaManager (Document Picture-in-Picture)', () => {
+  function createFakePipWindow() {
+    const pipDoc = document.implementation.createHTMLDocument('PiP')
+    const pipTarget = new EventTarget()
+    const pipWin = Object.assign(pipTarget, {
+      document: pipDoc,
+      closed: false,
+    }) as unknown as Window
+    return { pipWin, pipDoc }
+  }
+
+  function createFakeDocPip() {
+    const target = new EventTarget() as EventTarget & { window: Window | null }
+    target.window = null
+    return target
+  }
+
+  it('keeps the handle alive when a video moves into a Document PiP window and when it returns', async () => {
+    document.body.innerHTML = ''
+    const video = document.createElement('video')
+    document.body.appendChild(video)
+
+    const docPip = createFakeDocPip()
+    const winWithPip = window as Window & { documentPictureInPicture?: unknown }
+    const prevDocPip = winWithPip.documentPictureInPicture
+    winWithPip.documentPictureInPicture = docPip
+
+    const resetLufs = vi.fn()
+    const dispose = vi.fn()
+    const onMediaPlay = vi.fn()
+    const attach = vi.fn(() => ({
+      setGain: vi.fn(),
+      setResponseScale: vi.fn(),
+      setLimiter: vi.fn(),
+      onLufs: () => () => {},
+      resetLufs,
+      dispose,
+    }))
+    const manager = new MediaManager(attach)
+    manager.onMediaPlay = onMediaPlay
+    manager.start()
+
+    try {
+      expect(attach).toHaveBeenCalledTimes(1)
+      expect(manager.getPrimary()).toBe(video)
+
+      // Open Document PiP window and move the <video> into pipDoc (as Bilibili does).
+      const { pipWin, pipDoc } = createFakePipWindow()
+      docPip.window = pipWin
+      pipDoc.body.appendChild(video)
+      const enterEv = new Event('enter') as Event & { window?: Window }
+      enterEv.window = pipWin
+      docPip.dispatchEvent(enterEv)
+
+      // Flush MutationObserver microtasks.
+      await Promise.resolve()
+      await Promise.resolve()
+
+      // Must NOT dispose or re-attach: disconnecting MediaElementAudioSourceNode mutes the video.
+      expect(dispose).not.toHaveBeenCalled()
+      expect(attach).toHaveBeenCalledTimes(1)
+      expect(manager.getPrimary()).toBe(video)
+
+      // Media events inside the PiP document still drive repick / play / resetLufs.
+      resetLufs.mockClear()
+      video.dispatchEvent(new Event('play', { bubbles: false, composed: false }))
+      expect(onMediaPlay).toHaveBeenCalledWith(video)
+      video.dispatchEvent(new Event('loadstart', { bubbles: false, composed: false }))
+      expect(resetLufs).toHaveBeenCalledTimes(1)
+
+      // Close PiP and move the <video> back to the main document: still kept alive.
+      document.body.appendChild(video)
+      ;(pipWin as unknown as { closed: boolean }).closed = true
+      docPip.window = null
+      pipWin.dispatchEvent(new Event('pagehide'))
+      await Promise.resolve()
+
+      expect(dispose).not.toHaveBeenCalled()
+      expect(manager.getPrimary()).toBe(video)
+    } finally {
+      manager.stop()
+      document.body.innerHTML = ''
+      if (prevDocPip === undefined) {
+        delete winWithPip.documentPictureInPicture
+      } else {
+        winWithPip.documentPictureInPicture = prevDocPip
+      }
+    }
+
+    expect(dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('detaches when the Document PiP window closes without returning the video', async () => {
+    document.body.innerHTML = ''
+    const video = document.createElement('video')
+    document.body.appendChild(video)
+
+    const docPip = createFakeDocPip()
+    const winWithPip = window as Window & { documentPictureInPicture?: unknown }
+    const prevDocPip = winWithPip.documentPictureInPicture
+    winWithPip.documentPictureInPicture = docPip
+
+    const dispose = vi.fn()
+    const manager = new MediaManager(() => ({
+      setGain: vi.fn(),
+      setResponseScale: vi.fn(),
+      setLimiter: vi.fn(),
+      onLufs: () => () => {},
+      resetLufs: vi.fn(),
+      dispose,
+    }))
+    manager.start()
+
+    try {
+      const { pipWin, pipDoc } = createFakePipWindow()
+      docPip.window = pipWin
+      pipDoc.body.appendChild(video)
+      const enterEv = new Event('enter') as Event & { window?: Window }
+      enterEv.window = pipWin
+      docPip.dispatchEvent(enterEv)
+      await Promise.resolve()
+      expect(dispose).not.toHaveBeenCalled()
+
+      // PiP window closes without moving video back to main document.
+      ;(pipWin as unknown as { closed: boolean }).closed = true
+      docPip.window = null
+      pipWin.dispatchEvent(new Event('pagehide'))
+      await Promise.resolve()
+
+      expect(dispose).toHaveBeenCalledTimes(1)
+      expect(manager.getPrimary()).toBeNull()
+    } finally {
+      manager.stop()
+      document.body.innerHTML = ''
+      if (prevDocPip === undefined) {
+        delete winWithPip.documentPictureInPicture
+      } else {
+        winWithPip.documentPictureInPicture = prevDocPip
+      }
+    }
+  })
+
+  it('triggers onMediaPlay on capture-phase playing event', () => {
+    document.body.innerHTML = ''
+    const video = document.createElement('video')
+    document.body.appendChild(video)
+
+    const onMediaPlay = vi.fn()
+    const manager = new MediaManager(() => ({
+      setGain: vi.fn(),
+      setResponseScale: vi.fn(),
+      setLimiter: vi.fn(),
+      onLufs: () => () => {},
+      resetLufs: vi.fn(),
+      dispose: vi.fn(),
+    }))
+    manager.onMediaPlay = onMediaPlay
+    manager.start()
+
+    try {
+      video.dispatchEvent(new Event('playing', { bubbles: false, composed: false }))
+      expect(onMediaPlay).toHaveBeenCalledWith(video)
+    } finally {
+      manager.stop()
+      document.body.innerHTML = ''
+    }
+  })
+})

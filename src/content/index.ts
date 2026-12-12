@@ -274,15 +274,21 @@ function startEqualLoud(): void {
   // sample is already balanced, with no "original then corrected" jump and no
   // "AudioContext was not allowed to start" warning.
   //
-  // `pointerdown`/`keydown` are `{ once }` because they're the *initial*
-  // handshake — once the context exists and elements are upgraded we don't
-  // need to re-trigger takeover. `play` stays persistent: a user-initiated
-  // play (e.g. clicking a page's own play button) is also a valid activation,
-  // and ensureContextAndUpgrade is idempotent, so firing it repeatedly is free.
-  const handshake = () => ensureContextAndUpgrade()
-  window.addEventListener('pointerdown', handshake, { once: true })
-  window.addEventListener('keydown', handshake, { once: true })
+  // `pointerdown`/`keydown` use capture phase so players calling stopPropagation()
+  // cannot swallow the initial gesture handshake, and remove themselves once
+  // `ensureContextAndUpgrade()` succeeds. `play`/`playing` stay persistent: a
+  // user-initiated play (or delayed readyState transition to playing) is also a
+  // valid activation, and ensureContextAndUpgrade is idempotent.
+  const handshake = () => {
+    if (ensureContextAndUpgrade()) {
+      window.removeEventListener('pointerdown', handshake, { capture: true })
+      window.removeEventListener('keydown', handshake, { capture: true })
+    }
+  }
+  window.addEventListener('pointerdown', handshake, { capture: true })
+  window.addEventListener('keydown', handshake, { capture: true })
   document.addEventListener('play', onMediaPlay, { capture: true })
+  document.addEventListener('playing', onMediaPlay, { capture: true })
 
   // Clean up on page unload so the SW drops this tab. Capture every listener we
   // added so nothing leaks; also restore the history API patch (important if the
@@ -296,9 +302,10 @@ function startEqualLoud(): void {
     off()
     window.removeEventListener('popstate', onNav)
     nav?.removeEventListener('navigatesuccess', onNav)
-    window.removeEventListener('pointerdown', handshake)
-    window.removeEventListener('keydown', handshake)
-    document.removeEventListener('play', onMediaPlay, { capture: true } as EventListenerOptions)
+    window.removeEventListener('pointerdown', handshake, { capture: true })
+    window.removeEventListener('keydown', handshake, { capture: true })
+    document.removeEventListener('play', onMediaPlay, { capture: true })
+    document.removeEventListener('playing', onMediaPlay, { capture: true })
     window.removeEventListener('pagehide', onPageHide)
     notifySw({ type: 'TAB_UNLOAD', tabId: TAB_ID_SENTINEL })
     manager.stop()

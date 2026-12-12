@@ -1,6 +1,11 @@
 import { describe, it, expect, afterEach } from 'vitest'
 
-import { canCreateContext, clampLimiter, makeVolumeFallback } from '@/content/audio-graph'
+import {
+  canCreateContext,
+  clampLimiter,
+  isCorsTainted,
+  makeVolumeFallback,
+} from '@/content/audio-graph'
 
 /**
  * canCreateContext() is the gesture-gate that prevents EqualLoud from creating
@@ -119,5 +124,55 @@ describe('makeVolumeFallback', () => {
     expect(el.volume).toBeLessThan(0.3)
     handle.dispose()
     expect(el.volume).toBeCloseTo(0.7, 5)
+  })
+})
+
+describe('isCorsTainted', () => {
+  it('flags cross-origin media without crossOrigin attribute', () => {
+    expect(
+      isCorsTainted(
+        {
+          crossOrigin: null,
+          currentSrc: 'https://vdn3.vzuu.com/HD/demo.mp4',
+          src: '',
+        },
+        'https://www.zhihu.com/question/123',
+      ),
+    ).toBe(true)
+  })
+
+  it('allows same-origin, blob:, and explicit crossOrigin media', () => {
+    expect(
+      isCorsTainted(
+        {
+          crossOrigin: null,
+          currentSrc: 'https://www.zhihu.com/video.mp4',
+          src: '',
+        },
+        'https://www.zhihu.com/question/123',
+      ),
+    ).toBe(false)
+
+    expect(
+      isCorsTainted(
+        {
+          crossOrigin: null,
+          currentSrc: 'blob:https://www.zhihu.com/8289a00e-15db-4f16-95ae-4737237831c0',
+          src: '',
+        },
+        'https://www.zhihu.com/pin/123',
+      ),
+    ).toBe(false)
+
+    expect(
+      isCorsTainted(
+        {
+          crossOrigin: 'anonymous',
+          currentSrc: 'https://vdn3.vzuu.com/HD/demo.mp4',
+          src: '',
+        },
+        'https://www.zhihu.com/question/123',
+      ),
+    ).toBe(false)
   })
 })

@@ -144,6 +144,7 @@ export function queryAllMediaElements(
 export class MediaManager {
   private readonly handles = new Map<HTMLMediaElement, AudioGraphHandle>()
   private readonly observedRoots = new Set<ShadowRoot>()
+  private readonly observedPipWindows = new Map<Window, { doc: Document; onPageHide: () => void }>()
   private readonly observer: MutationObserver
   private primary: HTMLMediaElement | null = null
   private lastHandledEvent: Event | null = null
@@ -220,16 +221,23 @@ export class MediaManager {
     })
   }
 
+  private readonly onPipEnter = (ev: Event): void => {
+    const pipWin = (ev as Event & { window?: Window }).window ?? getDocumentPip()?.window ?? null
+    if (!pipWin || this.stopped) return
+    this.attachPipWindow(pipWin)
+    this.rescan()
+  }
+
   /** Begin watching. Performs an initial scan. */
   start(): void {
     this.stopped = false
+    const docPip = getDocumentPip()
+    if (docPip) {
+      docPip.addEventListener('enter', this.onPipEnter)
+      if (docPip.window) this.attachPipWindow(docPip.window)
+    }
     this.rescan()
-    this.observer.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['src'],
-    })
+    this.observer.observe(document.documentElement, MEDIA_OBSERVER_OPTIONS)
     // Media-event delegation: these fire before/around DOM mutations on feed
     // sites and carry the "which element is actually playing now" truth that
     // neither childList nor src-attribute observation can infer.
@@ -241,6 +249,10 @@ export class MediaManager {
   stop(): void {
     this.stopped = true
     this.observer.disconnect()
+    getDocumentPip()?.removeEventListener('enter', this.onPipEnter)
+    for (const pipWin of Array.from(this.observedPipWindows.keys())) {
+      this.detachPipWindow(pipWin)
+    }
     for (const type of MEDIA_REPICK_EVENTS) {
       document.removeEventListener(type, this.onMediaEvent, { capture: true })
     }
@@ -270,21 +282,30 @@ export class MediaManager {
     return this.handles.get(el)
   }
 
-  /** Re-scan the DOM (and open Shadow DOMs), attach to new media, detach from gone media, re-pick primary. */
+  /** Re-scan the DOM (and open Shadow DOMs / Document PiP windows), attach to new media, detach from gone media, re-pick primary. */
   rescan(): void {
-    const elements = queryAllMediaElements(document, (sr) => {
+    const onShadowRoot = (sr: ShadowRoot): void => {
       if (this.observedRoots.has(sr)) return
       this.observedRoots.add(sr)
-      this.observer.observe(sr, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['src'],
-      })
+      this.observer.observe(sr, MEDIA_OBSERVER_OPTIONS)
       for (const type of MEDIA_REPICK_EVENTS) {
         sr.addEventListener(type, this.onMediaEvent, { capture: true })
       }
-    })
+    }
+
+    const activePipWin = getDocumentPip()?.window
+    if (activePipWin && !activePipWin.closed && !this.observedPipWindows.has(activePipWin)) {
+      this.attachPipWindow(activePipWin)
+    }
+
+    const elements = queryAllMediaElements(document, onShadowRoot)
+    for (const [pipWin, entry] of Array.from(this.observedPipWindows.entries())) {
+      if (pipWin.closed) {
+        this.detachPipWindow(pipWin)
+        continue
+      }
+      elements.push(...queryAllMediaElements(entry.doc, onShadowRoot))
+    }
 
     // Detach elements no longer present.
     for (const el of Array.from(this.handles.keys())) {
@@ -308,6 +329,33 @@ export class MediaManager {
     // Re-pick primary whenever the candidate set may have changed.
     if (attached || this.primary === null || !this.primary.isConnected) {
       this.repickPrimary()
+    }
+  }
+
+  private attachPipWindow(pipWin: Window): void {
+    const pipDoc = pipWin.document
+    if (!pipDoc || this.observedPipWindows.has(pipWin)) return
+    const onPageHide = (): void => {
+      this.detachPipWindow(pipWin)
+      if (!this.stopped) this.rescan()
+    }
+    this.observedPipWindows.set(pipWin, { doc: pipDoc, onPageHide })
+    pipWin.addEventListener('pagehide', onPageHide, { once: true })
+    if (pipDoc.documentElement) {
+      this.observer.observe(pipDoc.documentElement, MEDIA_OBSERVER_OPTIONS)
+    }
+    for (const type of MEDIA_REPICK_EVENTS) {
+      pipDoc.addEventListener(type, this.onMediaEvent, { capture: true })
+    }
+  }
+
+  private detachPipWindow(pipWin: Window): void {
+    const entry = this.observedPipWindows.get(pipWin)
+    if (!entry) return
+    this.observedPipWindows.delete(pipWin)
+    pipWin.removeEventListener('pagehide', entry.onPageHide)
+    for (const type of MEDIA_REPICK_EVENTS) {
+      entry.doc.removeEventListener(type, this.onMediaEvent, { capture: true })
     }
   }
 
@@ -353,6 +401,22 @@ export class MediaManager {
   }
 }
 
+const MEDIA_OBSERVER_OPTIONS: MutationObserverInit = {
+  childList: true,
+  subtree: true,
+  attributes: true,
+  attributeFilter: ['src'],
+}
+
+interface DocumentPictureInPictureLike extends EventTarget {
+  window?: Window | null
+}
+
+function getDocumentPip(): DocumentPictureInPictureLike | undefined {
+  return (window as Window & { documentPictureInPicture?: DocumentPictureInPictureLike })
+    .documentPictureInPicture
+}
+
 /**
  * Media events whose firing should trigger a primary re-pick. Each changes a
  * scored attribute: play/pause flip the dominant `!paused` signal;
@@ -362,6 +426,7 @@ export class MediaManager {
  */
 const MEDIA_REPICK_EVENTS = [
   'play',
+  'playing',
   'pause',
   'durationchange',
   'loadedmetadata',

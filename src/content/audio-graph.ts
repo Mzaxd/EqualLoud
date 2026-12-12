@@ -48,6 +48,8 @@ import { createLogger } from '@/utils/logger'
 import limiterProcessorUrl from '@/worklets/limiter-processor?worker&url'
 import lufsProcessorUrl from '@/worklets/lufs-processor?worker&url'
 
+import { probeCorsSupport, upgradeElementCors } from './cors-upgrade'
+
 const log = createLogger('audio')
 
 /** What a successful measurement update looks like to the content script. */
@@ -157,6 +159,9 @@ interface PendingTakeover {
   el: HTMLMediaElement
   /** Set once upgraded/disposed so a racing late gesture can't double-wire. */
   done: boolean
+  upgrade?: (full: AudioGraphHandle) => void
+  lufsCbs?: Set<(u: LufsUpdate) => void>
+  onCorsTainted?: () => void
 }
 const pending: PendingTakeover[] = []
 let contextHandshaken = false
@@ -317,10 +322,11 @@ export function ensureContextAndUpgrade(): boolean {
   if (sharedCtx.state === 'closed') return false
   contextHandshaken = true
 
-  // Upgrade every still-pending element. A successful takeover swaps the lazy
-  // handle's internal impl in place (see attachAudioGraph) so MediaManager's
-  // map reference stays valid.
-  for (const p of pending) {
+  // Upgrade every still-pending element. Iterate a snapshot because
+  // upgradeTakeover splices entries out of `pending`. A successful takeover
+  // swaps the lazy handle's internal impl in place (see attachAudioGraph) so
+  // MediaManager's map reference stays valid.
+  for (const p of [...pending]) {
     if (p.done) continue
     p.done = true
     upgradeTakeover(p.el)
@@ -380,60 +386,137 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
     return h
   }
 
-  // CORS-tainted: permanent volume fallback. Deliberately NOT pushed onto the
-  // pending list — an upgrade would route the element into a silent graph.
-  if (corsTainted) {
-    log.debug('cross-origin media without CORS; volume-only control')
-    return withLifetime(makeVolumeFallback(el))
-  }
-
-  // Already handshaken (e.g. SPA adds media after the first gesture): build the
-  // full chain right away, no lazy phase needed.
-  if (contextHandshaken && sharedCtx && sharedCtx.state !== 'closed') {
+  // Already handshaken AND has a non-tainted source (or srcObject): build the
+  // full chain right away, no lazy phase needed. Empty-src elements defer until
+  // loadstart/loadedmetadata/play so we don't claim them before knowing if
+  // the assigned src is cross-origin without CORS.
+  const hasSource = Boolean(el.currentSrc || el.src || el.srcObject)
+  if (!corsTainted && hasSource && contextHandshaken && sharedCtx && sharedCtx.state !== 'closed') {
     const direct = buildWebAudioHandle(el) ?? makeVolumeFallback(el)
     return withLifetime(direct)
   }
 
-  // Lazy phase. `current` holds the active impl (volume fallback → full chain);
-  // `lufsCbs` is the SINGLE source of truth for this handle's subscribers. On
-  // upgrade we hand that very set to buildWebAudioHandle so the worklet writes
-  // measurements into it directly — no re-subscription loop, and the
-  // unsubscribe functions returned before the upgrade keep working because
-  // they all close over this one set. The handle object never changes, so
-  // MediaManager's map reference stays valid across the swap.
+  // Swappable handle wrapper shared by lazy-gesture, CORS-upgrading, and
+  // deferred-empty-src paths. `current` starts on volume fallback and swaps in
+  // place to the full Web Audio chain once eligible and handshaken.
   let current: AudioGraphHandle = makeVolumeFallback(el)
   let disposed = false
   const lufsCbs = new Set<(u: LufsUpdate) => void>()
 
-  const pendingEntry: PendingTakeover = { el, done: false }
-  pending.push(pendingEntry)
-  // Stash the upgrade hook + the shared callback set on the entry so
-  // module-scope upgradeTakeover can build the chain against this handle's
-  // subscribers without leaking internals through the public API.
-  type PendingWithHooks = PendingTakeover & {
-    upgrade?: (full: AudioGraphHandle) => void
-    lufsCbs?: Set<(u: LufsUpdate) => void>
-  }
-  const hooks = pendingEntry as PendingWithHooks
-  hooks.lufsCbs = lufsCbs
-  hooks.upgrade = (full: AudioGraphHandle): void => {
+  let lastGainDb: number | null = null
+  let lastResponseScale: number | null = null
+  let lastLimiter: LimiterSettings | null = null
+
+  let cancelCorsUpgrade: (() => void) | null = null
+  let corsUpgradeStarted = false
+  let removeDeferredSrcListeners: (() => void) | null = null
+  let pendingEntry: PendingTakeover | null = null
+
+  const swapToFull = (full: AudioGraphHandle): void => {
     if (disposed) {
-      // Element was disposed before the gesture arrived; tear down the chain we
+      // Element was disposed before upgrade finished; tear down the chain we
       // just built so its nodes don't leak.
       full.dispose()
       return
     }
+    // Restore baseVolume on the fallback before GainNode takes over so we never
+    // double-attenuate.
+    current.dispose()
     current = full
+    if (lastResponseScale !== null) full.setResponseScale(lastResponseScale)
+    if (lastLimiter !== null) full.setLimiter(lastLimiter)
+    if (lastGainDb !== null) full.setGain(lastGainDb)
+  }
+
+  const enqueuePending = (): void => {
+    if (disposed || pendingEntry) return
+    const entry: PendingTakeover = {
+      el,
+      done: false,
+      lufsCbs,
+      upgrade: swapToFull,
+      onCorsTainted: () => {
+        pendingEntry = null
+        startCorsUpgrade()
+      },
+    }
+    pendingEntry = entry
+    pending.push(entry)
+  }
+
+  const startCorsUpgrade = (): void => {
+    if (disposed || corsUpgradeStarted) return
+    const src = el.currentSrc || el.src
+    if (!src) return
+    corsUpgradeStarted = true
+    void probeCorsSupport(src).then((result) => {
+      if (disposed || !el.isConnected || !isCorsTainted(el)) return
+      if (result !== 'anonymous' && result !== 'use-credentials') return
+      cancelCorsUpgrade = upgradeElementCors(el, result, {
+        onSuccess: () => {
+          cancelCorsUpgrade = null
+          if (disposed || !el.isConnected || isCorsTainted(el)) return
+          if (contextHandshaken && sharedCtx && sharedCtx.state !== 'closed') {
+            const full = buildWebAudioHandle(el, lufsCbs)
+            if (full) swapToFull(full)
+          } else {
+            enqueuePending()
+            ensureContextAndUpgrade()
+          }
+        },
+        onFailure: () => {
+          cancelCorsUpgrade = null
+        },
+      })
+    })
+  }
+
+  if (corsTainted) {
+    // Cross-origin without `crossOrigin` attribute: start on volume-only
+    // fallback, probe CORS, and upgrade seamlessly if the CDN permits CORS.
+    log.debug('cross-origin media without CORS; probing CORS upgrade')
+    startCorsUpgrade()
+  } else if (!hasSource) {
+    // Source not yet assigned: wait for loadstart/loadedmetadata/play so we
+    // can inspect the actual URL before claiming createMediaElementSource.
+    const onSourceSignal = () => {
+      if (disposed) return
+      if (!el.currentSrc && !el.src && !el.srcObject) return
+      removeDeferredSrcListeners?.()
+      removeDeferredSrcListeners = null
+      if (isCorsTainted(el)) {
+        startCorsUpgrade()
+      } else if (contextHandshaken && sharedCtx && sharedCtx.state !== 'closed') {
+        const full = buildWebAudioHandle(el, lufsCbs)
+        if (full) swapToFull(full)
+      } else {
+        enqueuePending()
+        ensureContextAndUpgrade()
+      }
+    }
+    el.addEventListener('loadstart', onSourceSignal)
+    el.addEventListener('loadedmetadata', onSourceSignal)
+    el.addEventListener('play', onSourceSignal)
+    removeDeferredSrcListeners = () => {
+      el.removeEventListener('loadstart', onSourceSignal)
+      el.removeEventListener('loadedmetadata', onSourceSignal)
+      el.removeEventListener('play', onSourceSignal)
+    }
+  } else {
+    enqueuePending()
   }
 
   const handle: AudioGraphHandle = {
     setGain(gainDb) {
+      lastGainDb = gainDb
       current.setGain(gainDb)
     },
     setResponseScale(scale) {
+      lastResponseScale = scale
       current.setResponseScale(scale)
     },
     setLimiter(settings) {
+      lastLimiter = settings
       current.setLimiter(settings)
     },
     onLufs(cb) {
@@ -446,13 +529,20 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
     dispose() {
       if (disposed) return
       disposed = true
-      pendingEntry.done = true
-      // Remove the entry outright: a dispose-before-gesture element that stays
-      // in `pending` would pin the HTMLMediaElement (and any detached DOM
-      // subtree around it) until navigation — feed pages churning clips before
-      // the first click accumulated exactly that leak.
-      const pIdx = pending.indexOf(pendingEntry)
-      if (pIdx >= 0) pending.splice(pIdx, 1)
+      removeDeferredSrcListeners?.()
+      removeDeferredSrcListeners = null
+      cancelCorsUpgrade?.()
+      cancelCorsUpgrade = null
+      if (pendingEntry) {
+        pendingEntry.done = true
+        // Remove the entry outright: a dispose-before-gesture element that stays
+        // in `pending` would pin the HTMLMediaElement (and any detached DOM
+        // subtree around it) until navigation — feed pages churning clips before
+        // the first click accumulated exactly that leak.
+        const pIdx = pending.indexOf(pendingEntry)
+        if (pIdx >= 0) pending.splice(pIdx, 1)
+        pendingEntry = null
+      }
       lufsCbs.clear()
       current.dispose()
       attachedSources.delete(el)
@@ -723,12 +813,18 @@ function buildWebAudioHandle(
  * their unsubscribe functions) keep working with zero re-subscription.
  */
 function upgradeTakeover(el: HTMLMediaElement): void {
-  const entry = pending.find((p) => p.el === el) as
-    | (PendingTakeover & {
-        upgrade?: (full: AudioGraphHandle) => void
-        lufsCbs?: Set<(u: LufsUpdate) => void>
-      })
-    | undefined
+  const idx = pending.findIndex((p) => p.el === el)
+  const entry = idx >= 0 ? pending[idx] : undefined
+  if (idx >= 0) pending.splice(idx, 1)
+
+  // Re-check CORS taint right before building the Web Audio graph: an element
+  // attached while empty or same-origin may have since loaded a cross-origin
+  // src without `crossOrigin`.
+  if (isCorsTainted(el)) {
+    entry?.onCorsTainted?.()
+    return
+  }
+
   // Build against the lazy handle's subscriber set when present.
   const full = buildWebAudioHandle(el, entry?.lufsCbs)
   if (full && entry?.upgrade) {
@@ -737,8 +833,6 @@ function upgradeTakeover(el: HTMLMediaElement): void {
     // No lazy handle to swap (shouldn't happen in practice) — release the chain.
     full.dispose()
   }
-  const idx = pending.findIndex((p) => p.el === el)
-  if (idx >= 0) pending.splice(idx, 1)
 }
 
 // ---------------------------------------------------------------------------
