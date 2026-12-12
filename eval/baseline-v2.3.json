@@ -346,53 +346,68 @@
       "limiterHeavyPct": 0,
       "cutAcquireSec": null,
       "boostAcquireSec": 0.7
+    },
+    {
+      "clipId": "P11-vlog-meme-jump",
+      "category": "Vlog / Meme Jump",
+      "mode": "normal",
+      "targetLufs": -14,
+      "integratedLufs": -11.280092125292233,
+      "integratedErrorLu": 2.7199078747077667,
+      "speechGatedLufs": -16.560280934375385,
+      "speechErrorLu": 2.5602809343753847,
+      "startlePeakLu": 6.862475444321705,
+      "startleExposureLuSec": 7.209267946115396,
+      "inputLra": 17.965075437558287,
+      "outputLra": 15.111802762694145,
+      "lraRetentionRatio": 0.8411766939258707,
+      "noiseFloorLiftDb": 0,
+      "noiseFloorPeakLiftDb": 0,
+      "wordOnsetOvershootLu": 0,
+      "gainChatterDbPerSec": 4.452218180177996,
+      "outputTruePeakDbtp": 2.10321347332527,
+      "limiterHeavyPct": 3.571428571428571,
+      "cutAcquireSec": 1.6999999999999993,
+      "boostAcquireSec": null
+    },
+    {
+      "clipId": "P12-orchestral-crescendo",
+      "category": "Orchestral / Wide LRA",
+      "mode": "normal",
+      "targetLufs": -14,
+      "integratedLufs": -11.745719297202278,
+      "integratedErrorLu": 2.254280702797722,
+      "speechGatedLufs": -11.745719297202278,
+      "speechErrorLu": 2.254280702797722,
+      "startlePeakLu": 0,
+      "startleExposureLuSec": 0,
+      "inputLra": 18.503492245900496,
+      "outputLra": 10.208475558634058,
+      "lraRetentionRatio": 0.5517053442112138,
+      "noiseFloorLiftDb": 0,
+      "noiseFloorPeakLiftDb": 0,
+      "wordOnsetOvershootLu": 0,
+      "gainChatterDbPerSec": 1.8552820674118953,
+      "outputTruePeakDbtp": 0.7716503207016788,
+      "limiterHeavyPct": 0,
+      "cutAcquireSec": null,
+      "boostAcquireSec": 1.1
     }
   ],
   "aggregate": {
-    "meanIntegratedErrorLu": 1.1156536856107224,
-    "crossItemSpreadLu": 1.2574694500250025,
-    "meanStartlePeakLu": 2.8197172691224144,
-    "totalStartleExposureLuSec": 31.384785744832985,
-    "meanLraRetention": 0.9049307322656591,
+    "meanIntegratedErrorLu": 1.2769996389215483,
+    "crossItemSpreadLu": 1.4636984455367061,
+    "meanStartlePeakLu": 2.891660851832819,
+    "totalStartleExposureLuSec": 38.594053690948385,
+    "meanLraRetention": 0.8632327896262358,
     "meanNoiseFloorLiftDb": 0,
-    "meanWordOnsetOvershootLu": 5.946127517311434,
-    "meanGainChatterDbPerSec": 0.8030753638576489,
+    "meanWordOnsetOvershootLu": 3.5676765103868604,
+    "meanGainChatterDbPerSec": 1.0796253356149779,
     "worstTruePeakDbtp": 7.001737532640508,
-    "meanLimiterHeavyPct": 1.1884920634920635,
-    "meanCutAcquireSec": 1.5124999999999997,
-    "meanBoostAcquireSec": 0.97
+    "meanLimiterHeavyPct": 1.2587535014005604,
+    "meanCutAcquireSec": 1.533333333333333,
+    "meanBoostAcquireSec": 0.9818181818181817
   },
-  "redlineViolations": [
-    {
-      "clipId": "P2-cinema-wide-lra",
-      "rule": "outputTruePeakDbtp <= 2.5",
-      "actual": 3.5248719859750905,
-      "limit": 2.5
-    },
-    {
-      "clipId": "P3-music-intro-chorus",
-      "rule": "outputTruePeakDbtp <= 2.5",
-      "actual": 4.425264057385443,
-      "limit": 2.5
-    },
-    {
-      "clipId": "P4-midstream-ad-cut",
-      "rule": "outputTruePeakDbtp <= 2.5",
-      "actual": 3.063428058818425,
-      "limit": 2.5
-    },
-    {
-      "clipId": "P5-reels-rapid-switch",
-      "rule": "outputTruePeakDbtp <= 2.5",
-      "actual": 3.4254199309976174,
-      "limit": 2.5
-    },
-    {
-      "clipId": "P6-asmr-quiet-transients",
-      "rule": "outputTruePeakDbtp <= 2.5",
-      "actual": 7.001737532640508,
-      "limit": 2.5
-    }
-  ],
-  "passedRedlines": false
+  "redlineViolations": [],
+  "passedRedlines": true
 }

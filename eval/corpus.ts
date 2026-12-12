@@ -377,6 +377,64 @@ export function buildPerceptualCorpus(targetLufs = -14): CorpusClip[] {
   // P10: Mono 44.1 kHz podcast with pauses
   const p10 = buildPodcastWithPauses(SR44, 1, 1000, -21)
 
+  // P11: Vlog / meme jump (loud intro -> quiet commentary -> sudden meme blast -> quiet)
+  const p11Intro = softMasteredNoise({
+    sampleRate: SR48,
+    durationSec: 2.5,
+    lufs: -9,
+    seed: 1101,
+    drive: 2.2,
+  })
+  const p11Talk1 = modulatedSpeech({
+    sampleRate: SR48,
+    durationSec: 5.0,
+    lufs: -26,
+    seed: 1102,
+    channels: 2,
+  })
+  const p11Meme = softMasteredNoise({
+    sampleRate: SR48,
+    durationSec: 1.5,
+    lufs: -5,
+    seed: 1103,
+    drive: 3.0,
+  })
+  const p11Talk2 = modulatedSpeech({
+    sampleRate: SR48,
+    durationSec: 5.0,
+    lufs: -26,
+    seed: 1104,
+    channels: 2,
+  })
+
+  // P12: Wide-dynamic orchestral / soundtrack crescendo (exercises LRA preservation)
+  const p12Base = pinkNoise({
+    sampleRate: SR48,
+    durationSec: 16,
+    amplitudeDb: pinkAmpDbFor(-18),
+    seed: 1201,
+    channels: 2,
+  })
+  const p12Frames = 16 * SR48
+  const p12Shaped = new Float32Array(p12Frames * 2)
+  for (let f = 0; f < p12Frames; f++) {
+    const sec = f / SR48
+    let envDb = -11 // -29 LUFS soft strings
+    if (sec >= 4 && sec < 10) {
+      const p = (sec - 4) / 6
+      envDb = -11 + 19 * p // smooth crescendo to -10 LUFS
+    } else if (sec >= 10 && sec < 12) {
+      envDb = 8 // climax
+    } else if (sec >= 12) {
+      const p = (sec - 12) / 4
+      envDb = 8 - 17 * p // tail down to -27 LUFS
+    }
+    const g = dbToGain(envDb)
+    p12Shaped[f * 2] = (p12Base.samples[f * 2] ?? 0) * g
+    p12Shaped[f * 2 + 1] = (p12Base.samples[f * 2 + 1] ?? 0) * g
+  }
+  const p12Sig = { samples: p12Shaped, sampleRate: SR48, channels: 2 as const }
+
   const clips: CorpusClip[] = [
     {
       id: 'P1-podcast-pauses',
@@ -587,6 +645,52 @@ export function buildPerceptualCorpus(targetLufs = -14): CorpusClip[] {
         },
       ],
     },
+    {
+      id: 'P11-vlog-meme-jump',
+      category: 'Vlog / Meme Jump',
+      description: 'Loud -9 LUFS intro -> -26 LUFS voice -> -5 LUFS meme scream -> -26 LUFS commentary',
+      targetLufs,
+      durationSec: 14,
+      tabs: [
+        {
+          id: 1,
+          label: 'vlog-meme',
+          signal: {
+            samples: concatRaw([p11Intro, p11Talk1, p11Meme, p11Talk2]),
+            sampleRate: SR48,
+            channels: 2,
+          },
+          annotations: {
+            speechWindows: [
+              [2.5, 7.5],
+              [9.0, 14.0],
+            ],
+            cutEvents: [
+              { tSec: 2.5, kind: 'quiet-cut' },
+              { tSec: 7.5, kind: 'loud-cut' },
+              { tSec: 9.0, kind: 'quiet-cut' },
+            ],
+          },
+        },
+      ],
+    },
+    {
+      id: 'P12-orchestral-crescendo',
+      category: 'Orchestral / Wide LRA',
+      description: '-29 LUFS soft strings crescendo to -10 LUFS climax and back to -27 LUFS',
+      targetLufs,
+      durationSec: 16,
+      tabs: [
+        {
+          id: 1,
+          label: 'orchestral-crescendo',
+          signal: p12Sig,
+          annotations: {
+            expectedLraMinRatio: 0.7,
+          },
+        },
+      ],
+    },
   ]
 
   // Include optional user-provided real WAV files from eval/audio-samples/
@@ -614,21 +718,54 @@ export function loadExternalWavCorpus(
       const maxSamples = Math.floor(durationSec * parsed.sampleRate) * parsed.channels
       const trimmed =
         parsed.samples.length > maxSamples ? parsed.samples.subarray(0, maxSamples) : parsed.samples
+      const stem = basename(file, extname(file))
+      const sidecarPath = resolve(dir, `${stem}.json`)
+      let sidecar: {
+        category?: string
+        description?: string
+        targetLufs?: number
+        speechWindows?: Array<[number, number]>
+        pauseWindows?: Array<[number, number]>
+        cutEvents?: CutEvent[]
+        expectedLraMinRatio?: number
+      } = {}
+      if (existsSync(sidecarPath)) {
+        try {
+          sidecar = JSON.parse(readFileSync(sidecarPath, 'utf8')) as typeof sidecar
+        } catch {
+          sidecar = {}
+        }
+      }
+      const annotations: CorpusAnnotations | undefined =
+        sidecar.speechWindows ||
+        sidecar.pauseWindows ||
+        sidecar.cutEvents ||
+        sidecar.expectedLraMinRatio !== undefined
+          ? {
+              speechWindows: sidecar.speechWindows,
+              pauseWindows: sidecar.pauseWindows,
+              cutEvents: sidecar.cutEvents,
+              expectedLraMinRatio: sidecar.expectedLraMinRatio,
+            }
+          : undefined
       clips.push({
-        id: `EXT-${basename(file, '.wav')}`,
-        category: 'External WAV',
-        description: `User recording ${file} (${parsed.channels}ch, ${parsed.sampleRate} Hz)`,
-        targetLufs,
+        id: `EXT-${stem}`,
+        category: sidecar.category ?? 'External WAV',
+        description:
+          sidecar.description ??
+          `User recording ${file} (${parsed.channels}ch, ${parsed.sampleRate} Hz)`,
+        targetLufs: typeof sidecar.targetLufs === 'number' ? sidecar.targetLufs : targetLufs,
         durationSec,
         tabs: [
           {
             id: 1,
-            label: basename(file, '.wav'),
+            label: stem,
             signal: {
               samples: trimmed,
               sampleRate: parsed.sampleRate,
               channels: parsed.channels,
             },
+            annotations,
           },
         ],
       })

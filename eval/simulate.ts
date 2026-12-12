@@ -41,6 +41,7 @@ import {
 } from '../src/audio/config'
 import { GainSlew } from '../src/audio/gain-slew'
 import { designKWeighting } from '../src/audio/k-weighting'
+import { TruePeakLookaheadLimiter } from '../src/audio/lookahead-limiter'
 import { LraTracker } from '../src/audio/lra'
 import { dbToGain, gainToDb } from '../src/audio/lufs'
 import { TruePeakTracker } from '../src/audio/true-peak'
@@ -679,6 +680,8 @@ export interface SimOptions {
   balanceParams?: BalanceParams
   gainSmoother?: GainSmootherParams
   limiter?: LimiterParams
+  /** Optional limiter implementation ('compressor' mirrors legacy DynamicsCompressorNode; 'lookahead' uses v2.5 TruePeakLookaheadLimiter). */
+  limiterMode?: 'compressor' | 'lookahead'
   /** Optional custom decision engine (defaults to v2.3 computeBalanceGains). */
   decisionEngine?: SimDecisionEngine
   /** Enable 25 Hz heartbeat during first 1s after attach/reset (matches production). */
@@ -705,6 +708,7 @@ interface TabState {
   sourceMeter: WorkletMirrorMeter
   outputMeter: WorkletMirrorMeter
   limiter: LimiterModel
+  lookaheadLimiter: TruePeakLookaheadLimiter | null
   slew: GainSlew
   cursor: number
   decidedGainDb: number
@@ -772,6 +776,14 @@ export function runBalanceSim(tabs: SimTabInput[], opts: SimOptions): SimTabResu
         autoSnapshot: false,
       }),
       limiter: new LimiterModel(limiterParams, sr, ch),
+      lookaheadLimiter:
+        opts.limiterMode === 'lookahead'
+          ? new TruePeakLookaheadLimiter(sr, ch, {
+              enabled: true,
+              thresholdDb: limiterParams.thresholdDb,
+              releaseMs: limiterParams.releaseMs,
+            })
+          : null,
       slew: new GainSlew({ maxRiseDbPerSec: riseRate }),
       cursor: 0,
       decidedGainDb: 0,
@@ -841,7 +853,9 @@ export function runBalanceSim(tabs: SimTabInput[], opts: SimOptions): SimTabResu
         framePos += qFrames
       }
 
-      const ls = s.limiter.process(played)
+      const ls = s.lookaheadLimiter
+        ? s.lookaheadLimiter.processInterleaved(played, s.channels)
+        : s.limiter.process(played)
       if (ls.outputPeakDb > s.intervalPeakDb) s.intervalPeakDb = ls.outputPeakDb
       if (ls.maxGainReductionDb > s.intervalMaxReductionDb) {
         s.intervalMaxReductionDb = ls.maxGainReductionDb

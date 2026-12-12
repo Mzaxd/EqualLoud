@@ -78,13 +78,19 @@ if (!existsSync(manifestPath)) {
   // 3. web_accessible_resources resolution + Worklet presence
   const distFiles = listFilesRecursive(DIST)
   const warEntries = manifest.web_accessible_resources ?? []
-  const workletFiles = distFiles.filter((f) => /^assets\/lufs-processor-.*\.js$/.test(f))
-  if (workletFiles.length === 0) {
-    fail('Missing dist/assets/lufs-processor-*.js AudioWorklet bundle')
-  } else {
-    for (const wf of workletFiles) {
-      const sz = statSync(join(DIST, wf)).size
-      if (sz < 1000) fail(`Worklet bundle ${wf} suspiciously small (${sz} bytes)`)
+  const workletGlobs = [
+    { label: 'LUFS AudioWorklet', re: /^assets\/lufs-processor-.*\.js$/ },
+    { label: 'Lookahead Limiter AudioWorklet', re: /^assets\/limiter-processor-.*\.js$/ },
+  ]
+  for (const { label, re } of workletGlobs) {
+    const matchedFiles = distFiles.filter((f) => re.test(f))
+    if (matchedFiles.length === 0) {
+      fail(`Missing ${label} bundle matching ${re}`)
+    } else {
+      for (const wf of matchedFiles) {
+        const sz = statSync(join(DIST, wf)).size
+        if (sz < 1000) fail(`${label} bundle ${wf} suspiciously small (${sz} bytes)`)
+      }
     }
   }
 

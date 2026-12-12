@@ -99,7 +99,7 @@ export default defineManifest({
   // "Unable to load a worklet's module" and LUFS measurement never runs.
   web_accessible_resources: [
     {
-      resources: ['assets/lufs-processor-*.js'],
+      resources: ['assets/lufs-processor-*.js', 'assets/limiter-processor-*.js'],
       matches: ['<all_urls>'],
     },
   ],

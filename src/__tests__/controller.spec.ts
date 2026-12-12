@@ -269,4 +269,187 @@ describe('AdaptiveLoudnessController (v2.4)', () => {
     })
     expect(gPause).toBe(gSpeech)
   })
+
+  it('relaxes momentary headroom and slow tau for high LRA in Normal mode, but keeps Night Mode strict', () => {
+    const compressed = new AdaptiveLoudnessController(DEFAULT_CONTROLLER_FLAGS)
+    const orchestral = new AdaptiveLoudnessController(DEFAULT_CONTROLLER_FLAGS)
+    const nightOrchestral = new AdaptiveLoudnessController(DEFAULT_CONTROLLER_FLAGS)
+
+    // Establish -24 LUFS baseline program level for >= 15 blocks
+    for (let t = 500; t <= 2200; t += 100) {
+      compressed.update({
+        nowMs: t,
+        shortTerm: -24,
+        momentary: -24,
+        lra: 3,
+        blockCount: 20,
+        maxGainDb: 24,
+        targetLufs: -14,
+      })
+      orchestral.update({
+        nowMs: t,
+        shortTerm: -24,
+        momentary: -24,
+        lra: 16,
+        blockCount: 20,
+        maxGainDb: 24,
+        targetLufs: -14,
+      })
+      nightOrchestral.update({
+        nowMs: t,
+        shortTerm: -24,
+        momentary: -24,
+        lra: 16,
+        blockCount: 20,
+        maxGainDb: 18,
+        targetLufs: -14,
+        nightMode: true,
+      })
+    }
+
+    // Crescendo / transient momentary jump to -18 LUFS (+10 dB gain would hit -8 -> over +2 margin, within +4.2 margin)
+    const gComp = compressed.update({
+      nowMs: 2300,
+      shortTerm: -22,
+      momentary: -18,
+      lra: 3,
+      blockCount: 21,
+      maxGainDb: 24,
+      targetLufs: -14,
+    })
+    const gOrch = orchestral.update({
+      nowMs: 2300,
+      shortTerm: -22,
+      momentary: -18,
+      lra: 16,
+      blockCount: 21,
+      maxGainDb: 24,
+      targetLufs: -14,
+    })
+    const gNight = nightOrchestral.update({
+      nowMs: 2300,
+      shortTerm: -22,
+      momentary: -18,
+      lra: 16,
+      blockCount: 21,
+      maxGainDb: 18,
+      targetLufs: -14,
+      nightMode: true,
+    })
+
+    // High LRA orchestral keeps higher gain headroom than compressed (less squashing),
+    // while Night Mode overrides LRA relaxation and stays tightly clamped.
+    expect(gOrch).toBeGreaterThan(gComp + 0.3)
+    expect(gNight).toBeLessThan(gComp)
+
+    // Verify LRA slows upward boosts but does NOT slow downward attenuation (without tripping momentary guard)
+    const lowLraDown = new AdaptiveLoudnessController(DEFAULT_CONTROLLER_FLAGS)
+    const highLraDown = new AdaptiveLoudnessController(DEFAULT_CONTROLLER_FLAGS)
+    for (let t = 500; t <= 2200; t += 100) {
+      lowLraDown.update({
+        nowMs: t,
+        shortTerm: -18,
+        momentary: -18,
+        lra: 3,
+        blockCount: 20,
+        maxGainDb: 24,
+        targetLufs: -14,
+      })
+      highLraDown.update({
+        nowMs: t,
+        shortTerm: -18,
+        momentary: -18,
+        lra: 18,
+        blockCount: 20,
+        maxGainDb: 24,
+        targetLufs: -14,
+      })
+    }
+    const gLowDown = lowLraDown.update({
+      nowMs: 2400,
+      shortTerm: -16,
+      momentary: -16,
+      lra: 3,
+      blockCount: 22,
+      maxGainDb: 24,
+      targetLufs: -14,
+    })
+    const gHighDown = highLraDown.update({
+      nowMs: 2400,
+      shortTerm: -16,
+      momentary: -16,
+      lra: 18,
+      blockCount: 22,
+      maxGainDb: 24,
+      targetLufs: -14,
+    })
+    expect(gHighDown).toBeCloseTo(gLowDown, 4)
+  })
+
+  it('releases loud-ad attenuation quickly (400 ms) when audible quieter speech resumes, while keeping -44 LUFS room tone frozen', () => {
+    const ctl = new AdaptiveLoudnessController(DEFAULT_CONTROLLER_FLAGS)
+    // Establish loud -6 LUFS ad/intro -> -8 dB attenuation
+    for (let t = 500; t <= 1500; t += 100) {
+      ctl.update({
+        nowMs: t,
+        shortTerm: -6,
+        momentary: -6,
+        blockCount: 20,
+        maxGainDb: 24,
+        targetLufs: -14,
+      })
+    }
+
+    // Immediate drop to -26 LUFS audible commentary: still frozen at 100 ms
+    const gFrozen = ctl.update({
+      nowMs: 1600,
+      shortTerm: -12,
+      momentary: -26,
+      blockCount: 21,
+      maxGainDb: 24,
+      targetLufs: -14,
+    })
+    expect(gFrozen).toBeLessThan(-6)
+
+    // After 400 ms (at 2000 ms), post-loud unlock releases attenuation toward boost
+    const gUnlocked = ctl.update({
+      nowMs: 2000,
+      shortTerm: -20,
+      momentary: -26,
+      blockCount: 25,
+      maxGainDb: 24,
+      targetLufs: -14,
+    })
+    expect(gUnlocked).toBeGreaterThan(gFrozen + 1.5)
+
+    // In contrast, -44 LUFS room tone stays frozen even after 600 ms
+    const silentPauseCtl = new AdaptiveLoudnessController(DEFAULT_CONTROLLER_FLAGS)
+    for (let t = 500; t <= 1500; t += 100) {
+      silentPauseCtl.update({
+        nowMs: t,
+        shortTerm: -6,
+        momentary: -6,
+        blockCount: 20,
+        maxGainDb: 24,
+        targetLufs: -14,
+      })
+    }
+    const gSil1 = silentPauseCtl.update({
+      nowMs: 1600,
+      shortTerm: -12,
+      momentary: -44,
+      blockCount: 21,
+      maxGainDb: 24,
+      targetLufs: -14,
+    })
+    const gSil2 = silentPauseCtl.update({
+      nowMs: 2200,
+      shortTerm: -18,
+      momentary: -44,
+      blockCount: 27,
+      maxGainDb: 24,
+      targetLufs: -14,
+    })
+    expect(gSil2).toBeCloseTo(gSil1, 4)
+  })
 })

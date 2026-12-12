@@ -36,20 +36,21 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const DIST_DIR = resolve(__dirname, '..', 'dist')
 const ASSETS_DIR = resolve(DIST_DIR, 'assets')
 
-function findBuiltWorkletPath(): string {
+function findBuiltAssetPath(prefix: string): string {
   if (!existsSync(ASSETS_DIR)) {
     throw new Error(`dist/assets not found at ${ASSETS_DIR}. Run "pnpm build" first.`)
   }
-  const match = readdirSync(ASSETS_DIR).find(
-    (f) => f.startsWith('lufs-processor-') && f.endsWith('.js'),
-  )
+  const match = readdirSync(ASSETS_DIR).find((f) => f.startsWith(prefix) && f.endsWith('.js'))
   if (!match) {
-    throw new Error(`lufs-processor-*.js not found in ${ASSETS_DIR}`)
+    throw new Error(`${prefix}*.js not found in ${ASSETS_DIR}`)
   }
   return resolve(ASSETS_DIR, match)
 }
 
-async function startParityServer(workletJs: string): Promise<{
+async function startParityServer(
+  workletJs: string,
+  limiterWorkletJs = '',
+): Promise<{
   baseUrl: string
   close: () => Promise<void>
 }> {
@@ -59,6 +60,11 @@ async function startParityServer(workletJs: string): Promise<{
       if (path === '/lufs-processor.js') {
         res.setHeader('Content-Type', 'application/javascript')
         res.end(workletJs)
+        return
+      }
+      if (path === '/limiter-processor.js') {
+        res.setHeader('Content-Type', 'application/javascript')
+        res.end(limiterWorkletJs)
         return
       }
       res.setHeader('Content-Type', 'text/html')
@@ -139,7 +145,7 @@ interface ParityCase {
 test.describe('Chrome OfflineAudioContext Sim-to-Real parity', () => {
   test('matches Node feedforward simulator across 5 reference audio cases', async ({ browser }) => {
     test.setTimeout(120_000)
-    const workletPath = findBuiltWorkletPath()
+    const workletPath = findBuiltAssetPath('lufs-processor-')
     const workletJs = readFileSync(workletPath, 'utf8')
     const server = await startParityServer(workletJs)
 
@@ -431,7 +437,7 @@ test.describe('Chrome OfflineAudioContext Sim-to-Real parity', () => {
     browser,
   }) => {
     test.setTimeout(120_000)
-    const workletPath = findBuiltWorkletPath()
+    const workletPath = findBuiltAssetPath('lufs-processor-')
     const workletJs = readFileSync(workletPath, 'utf8')
     const server = await startParityServer(workletJs)
 
@@ -621,6 +627,264 @@ test.describe('Chrome OfflineAudioContext Sim-to-Real parity', () => {
       expect(v24Chrome.startleExposureLuSec).toBeLessThan(v23Chrome.startleExposureLuSec * 0.6)
       expect(v24Chrome.maxMomentaryLufs).toBeLessThan(v23Chrome.maxMomentaryLufs - 0.5)
       expect(v24Chrome.integratedLufs).toBeLessThan(v23Chrome.integratedLufs)
+    } finally {
+      await context.close()
+      await server.close()
+    }
+  })
+
+  test('Chrome lookahead-limiter AudioWorklet enforces -1 dBTP True-Peak ceiling and matches Node TruePeakLookaheadLimiter', async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000)
+    const lufsJs = readFileSync(findBuiltAssetPath('lufs-processor-'), 'utf8')
+    const limiterJs = readFileSync(findBuiltAssetPath('limiter-processor-'), 'utf8')
+    const server = await startParityServer(lufsJs, limiterJs)
+    const context = await browser.newContext()
+    const page = await context.newPage()
+    await page.goto(server.baseUrl)
+
+    let activeCtl = new AdaptiveLoudnessController()
+    await page.exposeFunction(
+      '__v25Update',
+      (snap: {
+        nowMs: number
+        shortTerm: number
+        momentary: number
+        lra: number
+        blockCount: number
+      }) => {
+        return activeCtl.update({
+          nowMs: snap.nowMs,
+          shortTerm: snap.shortTerm,
+          momentary: snap.momentary,
+          lra: snap.lra,
+          blockCount: snap.blockCount,
+          maxGainDb: DEFAULT_MAX_GAIN_DB,
+          minGainDb: DEFAULT_MIN_GAIN_DB,
+          targetLufs: -14,
+          limiterCeilingDb: DEFAULT_LIMITER_SETTINGS.thresholdDb,
+        })
+      },
+    )
+
+    const cases = [
+      {
+        name: 'transient-burst-48k',
+        durationSec: 8,
+        samples: transientBurst({
+          sampleRate: 48000,
+          durationSec: 8,
+          bedAmplitudeDb: pinkAmpDbFor(-20),
+          transientDb: -3,
+          intervalMs: 500,
+          transientMs: 5,
+          seed: 105,
+        }).samples,
+      },
+      {
+        name: 'ad-hard-cut-48k',
+        durationSec: 12,
+        samples: pinkNoiseScenario(
+          48000,
+          [
+            { amplitudeDb: pinkAmpDbFor(-22), durationSec: 4 },
+            { amplitudeDb: pinkAmpDbFor(-7), durationSec: 4 },
+            { amplitudeDb: pinkAmpDbFor(-22), durationSec: 4 },
+          ],
+          104,
+        ).samples,
+      },
+    ]
+
+    try {
+      for (const c of cases) {
+        const nodeCtl = new AdaptiveLoudnessController()
+        const simRes = runBalanceSim(
+          [{ id: 1, signal: { samples: c.samples, sampleRate: 48000, channels: 2 } }],
+          {
+            targetLufs: -14,
+            durationSec: c.durationSec,
+            limiterMode: 'lookahead',
+            captureAudio: true,
+            decisionEngine: {
+              decide(tabs, ctx) {
+                return tabs.map((t) => ({
+                  tabId: t.tabId,
+                  gainDb: nodeCtl.update({
+                    nowMs: ctx.nowMs,
+                    shortTerm: t.shortTerm,
+                    momentary: t.momentary,
+                    lra: t.lra,
+                    blockCount: t.blockCount,
+                    maxGainDb: t.maxGainDb,
+                    minGainDb: DEFAULT_MIN_GAIN_DB,
+                    targetLufs: ctx.targetLufs,
+                    limiterCeilingDb: ctx.limiterCeilingDb,
+                  }),
+                }))
+              },
+            },
+          },
+        )[0]!
+        const simStats = measureInterleavedAudio(simRes.rendered!.samples, 48000, 2)
+
+        activeCtl = new AdaptiveLoudnessController()
+        const samplesB64 = Buffer.from(
+          c.samples.buffer,
+          c.samples.byteOffset,
+          c.samples.byteLength,
+        ).toString('base64')
+
+        const chromeB64 = await page.evaluate(
+          async (arg: {
+            samplesB64: string
+            durationSec: number
+            limiter: typeof DEFAULT_LIMITER_SETTINGS
+          }) => {
+            const bin = atob(arg.samplesB64)
+            const bytes = new Uint8Array(bin.length)
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+            const inSamples = new Float32Array(bytes.buffer)
+
+            const sr = 48000
+            const totalFrames = sr * arg.durationSec
+            const ctx = new OfflineAudioContext(2, totalFrames, sr)
+            await ctx.audioWorklet.addModule('/lufs-processor.js')
+            await ctx.audioWorklet.addModule('/limiter-processor.js')
+
+            const buf = ctx.createBuffer(2, totalFrames, sr)
+            for (let ch = 0; ch < 2; ch++) {
+              const dst = buf.getChannelData(ch)
+              for (let i = 0; i < totalFrames; i++) dst[i] = inSamples[i * 2 + ch] ?? 0
+            }
+
+            const src = ctx.createBufferSource()
+            src.buffer = buf
+            const gain = ctx.createGain()
+            const lookahead = new AudioWorkletNode(ctx, 'lookahead-limiter', {
+              numberOfInputs: 1,
+              numberOfOutputs: 1,
+            })
+            lookahead.port.postMessage({
+              type: 'config',
+              enabled: true,
+              thresholdDb: arg.limiter.thresholdDb,
+              releaseMs: arg.limiter.releaseMs,
+            })
+            const worklet = new AudioWorkletNode(ctx, 'lufs-processor', {
+              numberOfInputs: 1,
+              numberOfOutputs: 1,
+              outputChannelCount: [2],
+              channelCount: 2,
+              channelCountMode: 'clamped-max',
+              channelInterpretation: 'speakers',
+            })
+
+            let latestSnap = { shortTerm: -Infinity, momentary: -Infinity, lra: 0, blockCount: 0 }
+            worklet.port.onmessage = (ev: MessageEvent) => {
+              const d = ev.data as {
+                type?: string
+                shortTerm?: number
+                momentary?: number
+                lra?: number
+                blockCount?: number
+              }
+              if (d?.type === 'lufs') {
+                latestSnap = {
+                  shortTerm: d.shortTerm ?? -Infinity,
+                  momentary: d.momentary ?? -Infinity,
+                  lra: d.lra ?? 0,
+                  blockCount: d.blockCount ?? 0,
+                }
+              }
+            }
+
+            src.connect(gain)
+            gain.connect(lookahead)
+            lookahead.connect(ctx.destination)
+            src.connect(worklet)
+            worklet.connect(ctx.destination)
+            src.start(0)
+
+            let slewDb = 0
+            let slewLastMs: number | null = null
+            let appliedDb = 0
+            let lastBalanceMs = -Infinity
+
+            const scheduleSuspend = (tSec: number) => {
+              const quantumSec = Math.round((tSec * sr) / 128) * (128 / sr)
+              if (quantumSec <= 0 || quantumSec >= arg.durationSec - 0.005) return
+              void ctx.suspend(quantumSec).then(async () => {
+                await new Promise((r) => setTimeout(r, 0))
+                const nowMs = quantumSec * 1000
+                if (nowMs - lastBalanceMs >= 100 - 1e-6) {
+                  lastBalanceMs = nowMs
+                  const fn = (
+                    window as unknown as {
+                      __v25Update: (s: {
+                        nowMs: number
+                        shortTerm: number
+                        momentary: number
+                        lra: number
+                        blockCount: number
+                      }) => Promise<number>
+                    }
+                  ).__v25Update
+                  const decisionDb = await fn({
+                    nowMs,
+                    shortTerm: latestSnap.shortTerm,
+                    momentary: latestSnap.momentary,
+                    lra: latestSnap.lra,
+                    blockCount: latestSnap.blockCount,
+                  })
+                  const rawDt = slewLastMs === null ? 0 : nowMs - slewLastMs
+                  const dtSec = Math.max(0, Math.min(rawDt, 500)) / 1000
+                  slewDb =
+                    decisionDb <= slewDb ? decisionDb : Math.min(decisionDb, slewDb + 20 * dtSec)
+                  slewLastMs = nowMs
+                  const tc = slewDb < appliedDb ? 0.02 : 0.05
+                  gain.gain.setTargetAtTime(Math.pow(10, slewDb / 20), quantumSec, tc)
+                  appliedDb = slewDb
+                }
+                scheduleSuspend(quantumSec + (quantumSec < 1.0 ? 0.04 : 0.1))
+                void ctx.resume()
+              })
+            }
+
+            scheduleSuspend(0.04)
+            const rendered = await ctx.startRendering()
+            const out = new Float32Array(rendered.length * 2)
+            for (let ch = 0; ch < 2; ch++) {
+              const chData = rendered.getChannelData(ch)
+              for (let i = 0; i < rendered.length; i++) out[i * 2 + ch] = chData[i] ?? 0
+            }
+            const outBytes = new Uint8Array(out.buffer)
+            let outBin = ''
+            for (let i = 0; i < outBytes.length; i += 8192) {
+              outBin += String.fromCharCode(...outBytes.subarray(i, i + 8192))
+            }
+            return btoa(outBin)
+          },
+          { samplesB64, durationSec: c.durationSec, limiter: DEFAULT_LIMITER_SETTINGS },
+        )
+
+        const outBuf = Buffer.from(chromeB64, 'base64')
+        const outSamples = new Float32Array(outBuf.buffer, outBuf.byteOffset, outBuf.byteLength / 4)
+        const chromeStats = measureInterleavedAudio(outSamples, 48000, 2)
+
+        const iDiff = Math.abs(chromeStats.integratedLufs - simStats.integratedLufs)
+        const tpDiff = Math.abs(chromeStats.truePeakDb - simStats.truePeakDb)
+        console.log(
+          `[v2.5 lookahead:${c.name}] Chrome(I=${chromeStats.integratedLufs.toFixed(2)}, TP=${chromeStats.truePeakDb.toFixed(2)}) ` +
+            `vs Sim(I=${simStats.integratedLufs.toFixed(2)}, TP=${simStats.truePeakDb.toFixed(2)}) Δ=(I:${iDiff.toFixed(2)}, TP:${tpDiff.toFixed(2)})`,
+        )
+
+        expect(chromeStats.truePeakDb).toBeLessThanOrEqual(-0.5)
+        expect(simStats.truePeakDb).toBeLessThanOrEqual(-0.5)
+        expect(iDiff).toBeLessThanOrEqual(0.25)
+        expect(tpDiff).toBeLessThanOrEqual(0.5)
+      }
     } finally {
       await context.close()
       await server.close()

@@ -45,6 +45,7 @@ import { GainSlew } from '@/audio/gain-slew'
 import { dbToGain } from '@/audio/lufs'
 import type { LimiterSettings } from '@/messages/protocol'
 import { createLogger } from '@/utils/logger'
+import limiterProcessorUrl from '@/worklets/limiter-processor?worker&url'
 import lufsProcessorUrl from '@/worklets/lufs-processor?worker&url'
 
 const log = createLogger('audio')
@@ -104,6 +105,7 @@ export interface AudioGraphHandle {
 
 let sharedCtx: AudioContext | null = null
 let workletReady: Promise<void> | null = null
+let limiterWorkletReady: Promise<boolean> | null = null
 const attachedSources = new WeakSet<HTMLMediaElement>()
 
 /**
@@ -190,6 +192,7 @@ function maybeCloseSharedContext(): void {
     void sharedCtx.close()
     sharedCtx = null
     workletReady = null
+    limiterWorkletReady = null
     contextHandshaken = false
   } catch {
     /* already closed — ignore */
@@ -292,10 +295,19 @@ export function ensureContextAndUpgrade(): boolean {
     // Created here, synchronously, inside the gesture → Chrome permits running.
     sharedCtx = new AudioContext()
     const workletUrl = chrome.runtime.getURL(lufsProcessorUrl)
+    const limiterUrl = chrome.runtime.getURL(limiterProcessorUrl)
     workletReady = sharedCtx.audioWorklet.addModule(workletUrl).catch((err) => {
       log.warn('LUFS worklet failed to load', err)
       workletReady = null // allow retry on next attach
     })
+    limiterWorkletReady = sharedCtx.audioWorklet
+      .addModule(limiterUrl)
+      .then(() => true)
+      .catch((err) => {
+        log.warn('Lookahead limiter worklet failed to load; using DynamicsCompressor fallback', err)
+        limiterWorkletReady = null
+        return false
+      })
   }
   // resume() is the gesture-gated call; ignore the rare rejection (the context
   // is already running, or the gesture wasn't accepted).
@@ -494,8 +506,9 @@ function buildWebAudioHandle(
   }
 
   const gain = ctx.createGain()
-  const limiter = ctx.createDynamicsCompressor()
-  applyLimiter(limiter, ctx.currentTime, DEFAULT_LIMITER_OFF)
+  const fallbackLimiter = ctx.createDynamicsCompressor()
+  let currentLimiterSettings: LimiterSettings = { ...DEFAULT_LIMITER_OFF }
+  applyLimiter(fallbackLimiter, ctx.currentTime, currentLimiterSettings)
 
   // Tracks the last gain we applied (dB) so setGain can pick a time constant
   // based on direction: attack fast when pulling a loud tab down, release slow
@@ -514,10 +527,36 @@ function buildWebAudioHandle(
     slew.setMaxRiseDbPerSec(GAIN_RISE_RATE_DB_PER_S / responseScale)
   }
 
-  // Playback chain: source -> gain -> limiter -> destination
+  // Playback chain: start synchronously with DynamicsCompressorNode fallback,
+  // then seamlessly hot-swap to the 5 ms 4× True-Peak lookahead AudioWorklet.
   source.connect(gain)
-  gain.connect(limiter)
-  limiter.connect(ctx.destination)
+  gain.connect(fallbackLimiter)
+  fallbackLimiter.connect(ctx.destination)
+
+  let limiterWorklet: AudioWorkletNode | null = null
+  void (limiterWorkletReady ?? Promise.resolve(false)).then((ready) => {
+    if (!ready || disposed || ctx.state === 'closed') return
+    try {
+      // Omit outputChannelCount so mono, stereo, and 6-channel surround pass natively.
+      const node = new AudioWorkletNode(ctx, 'lookahead-limiter', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+      })
+      node.port.postMessage({
+        type: 'config',
+        enabled: currentLimiterSettings.enabled,
+        thresholdDb: currentLimiterSettings.thresholdDb,
+        releaseMs: currentLimiterSettings.releaseMs,
+      })
+      gain.connect(node)
+      node.connect(ctx.destination)
+      gain.disconnect(fallbackLimiter)
+      fallbackLimiter.disconnect()
+      limiterWorklet = node
+    } catch (err) {
+      log.warn('Lookahead limiter node creation failed; using DynamicsCompressor fallback', err)
+    }
+  })
 
   // Measurement chain (parallel). We must connect the worklet to destination
   // or Chrome will not pull samples through it. The processor outputs silence.
@@ -614,7 +653,21 @@ function buildWebAudioHandle(
       applyResponseScale()
     },
     setLimiter(settings) {
-      applyLimiter(limiter, ctx.currentTime, settings)
+      currentLimiterSettings = { ...settings }
+      if (limiterWorklet) {
+        try {
+          limiterWorklet.port.postMessage({
+            type: 'config',
+            enabled: settings.enabled,
+            thresholdDb: settings.thresholdDb,
+            releaseMs: settings.releaseMs,
+          })
+          return
+        } catch {
+          limiterWorklet = null
+        }
+      }
+      applyLimiter(fallbackLimiter, ctx.currentTime, settings)
     },
     onLufs(cb) {
       lufsCbs.add(cb)
@@ -641,9 +694,14 @@ function buildWebAudioHandle(
         /* ignore */
       }
       try {
+        limiterWorklet?.disconnect()
+      } catch {
+        /* ignore */
+      }
+      try {
         source.disconnect()
         gain.disconnect()
-        limiter.disconnect()
+        fallbackLimiter.disconnect()
       } catch {
         /* ignore */
       }

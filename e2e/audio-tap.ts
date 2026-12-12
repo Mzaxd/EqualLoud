@@ -15,6 +15,19 @@ export const AUDIO_TAP_INIT_SCRIPT = /* js */ `(() => {
 
   const contexts = [];
   const contextTaps = new Map();
+  const silentWorklets = new WeakSet();
+
+  if (globalThis.AudioWorkletNode) {
+    const OrigWorkletNode = globalThis.AudioWorkletNode;
+    function PatchedAudioWorkletNode(ctx, name, options) {
+      const node = new OrigWorkletNode(ctx, name, options);
+      if (name === 'lufs-processor') silentWorklets.add(node);
+      return node;
+    }
+    PatchedAudioWorkletNode.prototype = OrigWorkletNode.prototype;
+    Object.setPrototypeOf(PatchedAudioWorkletNode, OrigWorkletNode);
+    globalThis.AudioWorkletNode = PatchedAudioWorkletNode;
+  }
 
   function getOrCreateTap(ctx) {
     let tap = contextTaps.get(ctx);
@@ -36,8 +49,7 @@ export const AUDIO_TAP_INIT_SCRIPT = /* js */ `(() => {
     const dest = args[0];
     try {
       const ctx = this.context;
-      const isWorklet = typeof AudioWorkletNode !== 'undefined' && this instanceof AudioWorkletNode;
-      if (ctx && dest === ctx.destination && !(this instanceof AnalyserNode) && !isWorklet) {
+      if (ctx && dest === ctx.destination && !(this instanceof AnalyserNode) && !silentWorklets.has(this)) {
         const tap = getOrCreateTap(ctx);
         if (!tap.sources.has(this)) {
           tap.sources.add(this);

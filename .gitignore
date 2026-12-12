@@ -51,5 +51,6 @@ e2e-report/
 video/
 
 # Eval local audio samples & generated HTML diagnostic reports
-eval/audio-samples/
+eval/audio-samples/*
+!eval/audio-samples/README.md
 eval/reports/

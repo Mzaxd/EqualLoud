@@ -83,6 +83,7 @@ export function runCorpusWithEngine(
   engineFactory: () => SimDecisionEngine,
   corpus: CorpusClip[] = buildPerceptualCorpus(),
   captureAudio = true,
+  limiterMode: 'compressor' | 'lookahead' = 'compressor',
 ): BenchmarkRunOutput {
   const perClip: ClipPerceptualMetrics[] = []
   const rawResults = new Map<string, { clip: CorpusClip; results: SimTabResult[] }>()
@@ -100,6 +101,7 @@ export function runCorpusWithEngine(
         durationSec: clip.durationSec,
         nightMode: clip.mode === 'night',
         decisionEngine: engine,
+        limiterMode,
         captureAudio,
         detailedMeters: true,
       },
@@ -178,10 +180,18 @@ export function generateDiagnosticReport(
   candidateFactory: () => SimDecisionEngine,
   baselineName = 'v2.3-baseline',
   candidateName = 'candidate',
+  baselineLimiter: 'compressor' | 'lookahead' = 'compressor',
+  candidateLimiter: 'compressor' | 'lookahead' = 'lookahead',
 ): { baseline: SuitePerceptualSummary; candidate: SuitePerceptualSummary } {
   const corpus = buildPerceptualCorpus()
-  const baseRun = runCorpusWithEngine(baselineName, baselineFactory, corpus, true)
-  const candRun = runCorpusWithEngine(candidateName, candidateFactory, corpus, true)
+  const baseRun = runCorpusWithEngine(baselineName, baselineFactory, corpus, true, baselineLimiter)
+  const candRun = runCorpusWithEngine(
+    candidateName,
+    candidateFactory,
+    corpus,
+    true,
+    candidateLimiter,
+  )
 
   const bundles: ClipRenderBundle[] = []
   for (const clip of corpus) {

@@ -38,6 +38,7 @@ export interface ControllerFlags {
   truePeakHeadroom: boolean
   deadband: boolean
   hardCutDetector: boolean
+  lraAdaptive: boolean
 }
 
 export const DEFAULT_CONTROLLER_FLAGS: ControllerFlags = {
@@ -46,6 +47,7 @@ export const DEFAULT_CONTROLLER_FLAGS: ControllerFlags = {
   truePeakHeadroom: false,
   deadband: true,
   hardCutDetector: false,
+  lraAdaptive: true,
 }
 
 export const ALL_CONTROLLER_FLAGS: ControllerFlags = {
@@ -54,6 +56,7 @@ export const ALL_CONTROLLER_FLAGS: ControllerFlags = {
   truePeakHeadroom: true,
   deadband: true,
   hardCutDetector: true,
+  lraAdaptive: true,
 }
 
 export interface ControllerTuning {
@@ -73,6 +76,8 @@ export interface ControllerTuning {
   pauseAbsFloorLufs: number
   /** Max time (ms) a quieter-but-audible (> pauseAbsFloor) level stays frozen before unlocking. */
   audiblePauseMaxHoldMs: number
+  /** Faster unlock hold (ms) when releasing loud-ad attenuation onto quieter audible speech. */
+  postLoudUnlockHoldMs: number
   /** True-peak headroom slack above limiter ceiling before capping boost (dB). */
   headroomSlackDb: number
   /** Steady-state deadband half-width (LU). */
@@ -85,23 +90,36 @@ export interface ControllerTuning {
   loudCutHoldMs: number
   /** Sustained duration (ms) for quiet-cut re-lock (only above pauseAbsFloorLufs). */
   quietCutHoldMs: number
+  /** LRA (LU) below which material is treated as compressed (no relaxation). */
+  lraLowLu: number
+  /** LRA (LU) at/above which material gets full dynamic preservation relaxation. */
+  lraHighLu: number
+  /** Max additional guard headroom (LU) granted to wide-LRA content in Normal mode. */
+  lraMaxMarginBoostLu: number
+  /** Slow tracking time-constant multiplier at full wide LRA. */
+  lraTauScale: number
 }
 
 export const DEFAULT_CONTROLLER_TUNING: ControllerTuning = {
   tauUpSec: 5.5,
-  tauDownSec: 1.4,
+  tauDownSec: 1.1,
   acquireWindowMs: 1400,
   tauAcquireSec: 0.45,
   guardMarginLu: 2.0,
   noiseGateDropLu: 10.5,
   pauseAbsFloorLufs: -42,
   audiblePauseMaxHoldMs: 1600,
+  postLoudUnlockHoldMs: 400,
   headroomSlackDb: 3.5,
   deadbandLu: 0.8,
   minGainStepDb: 0.15,
   cutJumpLu: 10.0,
   loudCutHoldMs: 600,
   quietCutHoldMs: 1600,
+  lraLowLu: 9.0,
+  lraHighLu: 18.0,
+  lraMaxMarginBoostLu: 0.6,
+  lraTauScale: 1.6,
 }
 
 export interface ControllerReading {
@@ -193,10 +211,21 @@ export class AdaptiveLoudnessController {
     const night = Boolean(r.nightMode)
     const speedFactor =
       night || r.responseSpeed === 'fast' ? 0.55 : r.responseSpeed === 'slow' ? 1.8 : 1.0
+    const lraSpan = Math.max(1, this.tuning.lraHighLu - this.tuning.lraLowLu)
+    const lraFactor =
+      this.flags.lraAdaptive &&
+      !night &&
+      r.blockCount >= 15 &&
+      typeof r.lra === 'number' &&
+      Number.isFinite(r.lra) &&
+      r.lra > this.tuning.lraLowLu
+        ? Math.min(1, (r.lra - this.tuning.lraLowLu) / lraSpan)
+        : 0
 
     // -----------------------------------------------------------------------
     // 1. Legacy single-timescale fallback when dualTimescale is disabled
     // -----------------------------------------------------------------------
+    let activeHoldLimitMs = this.tuning.audiblePauseMaxHoldMs
     if (!this.flags.dualTimescale) {
       this.programLufs = r.shortTerm
     } else {
@@ -221,16 +250,19 @@ export class AdaptiveLoudnessController {
           this.flags.noiseFloorGate && hasMomentary && (isRelativeDrop || isAbsSilencePause)
 
         let freezeTracking = false
+        let quietSceneUnlocked = false
+        activeHoldLimitMs =
+          this.programLufs > r.targetLufs
+            ? this.tuning.postLoudUnlockHoldMs
+            : this.tuning.audiblePauseMaxHoldMs
         if (isPauseDrop) {
           if (this.freezeStartedMs === null) this.freezeStartedMs = nowMs
           const frozenForMs = nowMs - this.freezeStartedMs
           // If it's above room-noise floor (real quieter scene/speaker) and held
-          // past audiblePauseMaxHoldMs, unlock so we don't starve post-ad speech.
-          if (
-            obs > this.tuning.pauseAbsFloorLufs &&
-            frozenForMs >= this.tuning.audiblePauseMaxHoldMs
-          ) {
+          // past holdLimitMs, unlock so we don't starve post-ad/post-loud speech.
+          if (obs > this.tuning.pauseAbsFloorLufs && frozenForMs >= activeHoldLimitMs) {
             freezeTracking = false
+            quietSceneUnlocked = true
           } else {
             freezeTracking = true
           }
@@ -270,12 +302,20 @@ export class AdaptiveLoudnessController {
 
         if (!freezeTracking && !hardCutTriggered) {
           const inAcquire = nowMs - this.attachedAtMs < this.tuning.acquireWindowMs
-          let tau = inAcquire
-            ? this.tuning.tauAcquireSec
-            : obs < this.programLufs
-              ? this.tuning.tauUpSec
-              : this.tuning.tauDownSec
+          let tau = quietSceneUnlocked
+            ? this.programLufs > r.targetLufs
+              ? 0.65
+              : 0.85
+            : inAcquire
+              ? this.tuning.tauAcquireSec
+              : obs < this.programLufs
+                ? this.tuning.tauUpSec
+                : this.tuning.tauDownSec
           tau *= night ? 0.55 : speedFactor
+          // Scope LRA preservation strictly to upward boosts (never slow attenuation or quiet-scene unlocks).
+          if (lraFactor > 0 && !inAcquire && !quietSceneUnlocked && obs < this.programLufs) {
+            tau *= 1 + lraFactor * (this.tuning.lraTauScale - 1)
+          }
 
           // D. Deadband: slow adaptation when already settled near target
           if (
@@ -307,7 +347,9 @@ export class AdaptiveLoudnessController {
     // 3. Fast Momentary Guard (400 ms startle / blast limiter)
     // -----------------------------------------------------------------------
     if (this.flags.dualTimescale && hasMomentary) {
-      const margin = night ? Math.min(1.0, this.tuning.guardMarginLu) : this.tuning.guardMarginLu
+      const margin = night
+        ? Math.min(1.0, this.tuning.guardMarginLu)
+        : this.tuning.guardMarginLu + lraFactor * this.tuning.lraMaxMarginBoostLu
       const predictedMomentary = momentary + gain
       const guardDt =
         this.lastGuardUpdateMs === null
@@ -325,8 +367,8 @@ export class AdaptiveLoudnessController {
             ? neededGuardGain
             : Math.min(this.guardHoldCeilingDb, neededGuardGain)
       } else if (this.guardHoldCeilingDb !== null) {
-        // Release guard ceiling smoothly (8 dB/s) so drums don't pump rapidly
-        this.guardHoldCeilingDb += 8.0 * guardDt
+        // Release guard ceiling smoothly (12 dB/s) so drums/claps recover quickly
+        this.guardHoldCeilingDb += 12.0 * guardDt
         if (this.guardHoldCeilingDb >= gain) {
           this.guardHoldCeilingDb = null
         }
@@ -343,7 +385,7 @@ export class AdaptiveLoudnessController {
     if (this.flags.noiseFloorGate && hasMomentary && this.freezeStartedMs !== null) {
       const freezeExpired =
         momentary > this.tuning.pauseAbsFloorLufs &&
-        nowMs - this.freezeStartedMs >= this.tuning.audiblePauseMaxHoldMs
+        nowMs - this.freezeStartedMs >= activeHoldLimitMs
       if (!freezeExpired && gain > this.lastGainDb) {
         gain = this.lastGainDb
       }

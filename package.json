@@ -39,6 +39,7 @@
     "tune": "TUNE_REPORT=1 vitest run --config vitest.eval.config.ts eval/tune.spec.ts",
     "bench:algo": "BENCH_REPORT=1 vitest run --config vitest.eval.config.ts eval/perceptual-gate.spec.ts",
     "bench:algo:save-baseline": "SAVE_BASELINE=1 BENCH_REPORT=1 vitest run --config vitest.eval.config.ts eval/perceptual-gate.spec.ts",
+    "sample:import": "node scripts/import-sample.mjs",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "build-only": "vite build",

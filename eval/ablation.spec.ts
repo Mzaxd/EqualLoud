@@ -67,7 +67,11 @@ export function createControllerEngine(
 describe('v2.4 adaptive controller ablation study', () => {
   it('runs 6-stage ablation across 10-class corpus and verifies Pareto improvements', async () => {
     const corpus = buildPerceptualCorpus()
-    const stages: Array<{ name: string; factory: () => SimDecisionEngine }> = [
+    const stages: Array<{
+      name: string
+      factory: () => SimDecisionEngine
+      limiterMode?: 'compressor' | 'lookahead'
+    }> = [
       { name: '0.v2.3-baseline', factory: createV23Engine },
       {
         name: '1.+A(dualTimescale)',
@@ -92,7 +96,7 @@ describe('v2.4 adaptive controller ablation study', () => {
           }),
       },
       {
-        name: '3.+ABD(noTP/noCut)',
+        name: '3.+ABD(noLRA)',
         factory: () =>
           createControllerEngine({
             dualTimescale: true,
@@ -100,21 +104,35 @@ describe('v2.4 adaptive controller ablation study', () => {
             truePeakHeadroom: false,
             deadband: true,
             hardCutDetector: false,
+            lraAdaptive: false,
           }),
       },
       {
-        name: '4.+ABC(truePeak)',
+        name: '4.+ABDF(lraAdapt)',
+        factory: () =>
+          createControllerEngine({
+            dualTimescale: true,
+            noiseFloorGate: true,
+            truePeakHeadroom: false,
+            deadband: true,
+            hardCutDetector: false,
+            lraAdaptive: true,
+          }),
+      },
+      {
+        name: '5.+ABDFC(truePeak)',
         factory: () =>
           createControllerEngine({
             dualTimescale: true,
             noiseFloorGate: true,
             truePeakHeadroom: true,
-            deadband: false,
+            deadband: true,
             hardCutDetector: false,
+            lraAdaptive: true,
           }),
       },
       {
-        name: '5.+ABCDE(all-on)',
+        name: '6.+ALL(all-on)',
         factory: () =>
           createControllerEngine({
             dualTimescale: true,
@@ -122,13 +140,29 @@ describe('v2.4 adaptive controller ablation study', () => {
             truePeakHeadroom: true,
             deadband: true,
             hardCutDetector: true,
+            lraAdaptive: true,
+          }),
+      },
+      {
+        name: '7.+ABDF+Lookahead(v2.5)',
+        limiterMode: 'lookahead',
+        factory: () =>
+          createControllerEngine({
+            dualTimescale: true,
+            noiseFloorGate: true,
+            truePeakHeadroom: false,
+            deadband: true,
+            hardCutDetector: false,
+            lraAdaptive: true,
           }),
       },
     ]
 
     const summaries: SuitePerceptualSummary[] = []
     for (const s of stages) {
-      summaries.push(runCorpusWithEngine(s.name, s.factory, corpus, true).summary)
+      summaries.push(
+        runCorpusWithEngine(s.name, s.factory, corpus, true, s.limiterMode ?? 'compressor').summary,
+      )
       // Yield between stages so Vitest worker RPC heartbeats stay responsive.
       await new Promise((r) => setTimeout(r, 0))
     }
@@ -160,16 +194,25 @@ describe('v2.4 adaptive controller ablation study', () => {
     )
 
     const base = summaries[0]!
-    const winner = summaries[3]! // +ABD (dualTimescale + noiseFloorGate + deadband)
+    const prevAbd = summaries.find((s) => s.configName === '3.+ABD(noLRA)')!
+    const lraStage = summaries.find((s) => s.configName === '4.+ABDF(lraAdapt)')!
+    const winner = summaries.find((s) => s.configName === '7.+ABDF+Lookahead(v2.5)')!
+    expect(prevAbd).toBeDefined()
+    expect(lraStage).toBeDefined()
+    expect(winner).toBeDefined()
 
     if (!winner.passedRedlines) {
       console.log('  Winner redlines:', winner.redlineViolations)
     }
 
-    // Core improvements required over v2.3:
-    expect(winner.passedRedlines, 'winner +ABD must pass all hard redlines').toBe(true)
-    expect(winner.aggregate.crossItemSpreadLu).toBeLessThanOrEqual(
-      base.aggregate.crossItemSpreadLu,
+    // Core improvements required over v2.3, LRA stage >= no-LRA, and lookahead TP <= -0.5 dBTP:
+    expect(winner.passedRedlines, 'winner v2.5 must pass all hard redlines').toBe(true)
+    expect(lraStage.aggregate.meanLraRetention).toBeGreaterThanOrEqual(
+      prevAbd.aggregate.meanLraRetention,
+    )
+    expect(winner.aggregate.worstTruePeakDbtp).toBeLessThanOrEqual(-0.5)
+    expect(winner.aggregate.meanIntegratedErrorLu).toBeLessThanOrEqual(
+      base.aggregate.meanIntegratedErrorLu * 0.7,
     )
     expect(winner.aggregate.totalStartleExposureLuSec).toBeLessThan(
       base.aggregate.totalStartleExposureLuSec * 0.65,
