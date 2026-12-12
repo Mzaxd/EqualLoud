@@ -29,6 +29,7 @@ import {
   STRENGTH_MAX_PCT,
   STRENGTH_MIN_PCT,
 } from '@/audio/config'
+import { sanitizeNightSchedule } from '@/audio/night-schedule'
 import type {
   LimiterSettings,
   Settings,
@@ -290,9 +291,13 @@ export function hydratePayload(
   defaultSettings: Settings,
 ): MigratedPayload {
   const migrated = migratePayload(input ?? {})
+  const mergedSettings: Settings = { ...defaultSettings, ...(migrated.settings ?? {}) }
+  if (mergedSettings.nightSchedule !== undefined) {
+    mergedSettings.nightSchedule = sanitizeNightSchedule(mergedSettings.nightSchedule)
+  }
   return {
     __v: migrated.__v ?? CURRENT_SCHEMA_VERSION,
-    settings: { ...defaultSettings, ...(migrated.settings ?? {}) },
+    settings: mergedSettings,
     limiter: { ...DEFAULT_LIMITER_SETTINGS, ...(migrated.limiter ?? {}) },
     // Absent (never seeded / corrupt non-array) → factory list. A present
     // array is taken as-is after sanitize — even empty, because "user deleted

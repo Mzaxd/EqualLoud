@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { CHROME_WEB_STORE_URL } from '@/audio/config'
 import AutoBalance from '@/components/AutoBalance.vue'
-import Diagnostics from '@/components/Diagnostics.vue'
 import LoudnessAnalysis from '@/components/LoudnessAnalysis.vue'
 import PowerToggle from '@/components/PowerToggle.vue'
 import Presets from '@/components/Presets.vue'
@@ -20,14 +19,6 @@ const tabsStore = useTabsStore()
 const { t, locale } = useI18n()
 const settings = useSettingsStore()
 
-// The footer 「中 / EN」 button is a single two-state toggle (the prototype's
-// behaviour), not a dropdown: each click flips between the two supported
-// locales. The bilingual label reads naturally in either active locale.
-const showDiagnostics = ref(false)
-// Ref to the Diagnostics component so we can refresh its entry count whenever
-// the panel is expanded (avoids polling the SW while it's collapsed).
-const diagnosticsRef = ref<InstanceType<typeof Diagnostics> | null>(null)
-
 /** Pro mode drives the loudness-analysis panel + per-tab micro-readings. */
 const professionalMode = computed({
   get: () => settings.professionalMode,
@@ -36,12 +27,17 @@ const professionalMode = computed({
   },
 })
 
-function toggleDiagnostics(): void {
-  showDiagnostics.value = !showDiagnostics.value
-  // On expand, ask the panel to pull a fresh entry count from the SW. Done on
-  // next tick so the v-show/transition has committed the mount before refresh.
-  if (showDiagnostics.value) {
-    void nextTick(() => diagnosticsRef.value?.refreshCount())
+const REPORT_URL = 'https://github.com/mzaxd/EqualLoud/issues/new'
+
+/** Open a pre-filled GitHub issue page with version and browser context. */
+function openFeedback(): void {
+  const body = t('feedback.reportBody', {
+    version,
+    browser: navigator.userAgent,
+  }) as string
+  const url = `${REPORT_URL}?title=${encodeURIComponent(t('feedback.reportTitle'))}&body=${encodeURIComponent(body)}`
+  if (window.open(url, '_blank', 'noopener,noreferrer') === null) {
+    window.location.href = url
   }
 }
 
@@ -145,15 +141,6 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Collapsible diagnostics panel (log export), default hidden. -->
-      <div class="settings" :class="{ open: showDiagnostics }">
-        <div class="settings-inner">
-          <div class="panel-pad">
-            <Diagnostics ref="diagnosticsRef" />
-          </div>
-        </div>
-      </div>
-
       <!-- One-time, dismissible review nudge (shown after ≥7 days & ≥10 balanced tabs). -->
       <div v-if="tabsStore.showReviewNudge" class="review-nudge">
         <span class="review-text">{{ t('reviewNudge.text') }}</span>
@@ -179,11 +166,10 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- Footer: privacy/version/GitHub on the left, language + pro + diagnostics + options on the right. -->
+    <!-- Footer: privacy/version/GitHub on the left, language + pro + feedback + options on the right. -->
     <footer class="foot">
       <span class="pri"
-        >EqualLoud · v{{ version }} ·
-        <a
+        ><a
           class="gh"
           href="https://github.com/mzaxd/EqualLoud"
           target="_blank"
@@ -196,7 +182,8 @@ onUnmounted(() => {
             />
           </svg>
         </a>
-      </span>
+        · v{{ version }}</span
+      >
       <div class="actions">
         <button class="ghost" type="button" @click="toggleLocale">{{ langLabel }}</button>
         <button
@@ -211,13 +198,12 @@ onUnmounted(() => {
         </button>
         <button
           class="ghost"
-          :class="{ active: showDiagnostics }"
           type="button"
-          :aria-label="t('diagnostics.expand')"
-          :title="t('diagnostics.expand')"
-          @click="toggleDiagnostics"
+          :aria-label="t('feedback.tooltip')"
+          :title="t('feedback.tooltip')"
+          @click="openFeedback"
         >
-          {{ t('diagnostics.expand') }}
+          {{ t('feedback.label') }}
         </button>
         <button
           class="icon-btn"
@@ -306,7 +292,7 @@ button:focus:not(:focus-visible) {
 
 .name {
   font-family: var(--font-serif);
-  font-size: 24px;
+  font-size: 32px;
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1;
@@ -392,6 +378,7 @@ button:focus:not(:focus-visible) {
 .pri {
   font-size: 10.5px;
   color: var(--faint);
+  white-space: nowrap;
 }
 
 .pri a {
@@ -474,9 +461,8 @@ button:focus:not(:focus-visible) {
   background: var(--honey-soft);
 }
 
-/* The diagnostics text-button's active state mirrors the icon-btn: honey text
- * on a faint honey fill, so the open panel is signalled the same way as the
- * open settings gear. */
+/* Active text-button state mirrors the icon-btn: honey text on a faint honey
+ * fill, so active toggles (like Pro mode) are signalled consistently. */
 .ghost.active {
   color: var(--honey);
   border-color: var(--honey-2);

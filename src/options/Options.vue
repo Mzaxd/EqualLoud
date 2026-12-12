@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { MAX_TARGET_LUFS, MIN_TARGET_LUFS } from '@/audio/config'
 import ProControls from '@/components/ProControls.vue'
 import { useDebouncedCallback } from '@/composables/useDebouncedRef'
+import NightSchedule from '@/options/NightSchedule.vue'
 import PresetManager from '@/options/PresetManager.vue'
 import SiteRules from '@/options/SiteRules.vue'
 import { useSettingsStore } from '@/stores/settings'
@@ -153,6 +154,12 @@ onUnmounted(() => {
       <section class="card">
         <h2 class="card-title">{{ t('siteRules.title') }}</h2>
         <SiteRules />
+      </section>
+
+      <!-- Night Mode schedule automation -->
+      <section class="card">
+        <h2 class="card-title">{{ t('nightSchedule.title') }}</h2>
+        <NightSchedule />
       </section>
 
       <!-- Locale -->

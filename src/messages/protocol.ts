@@ -91,6 +91,22 @@ export interface Settings {
    * user's saved target/preset/Pro settings. Turning it off restores them.
    */
   nightMode: boolean
+  /**
+   * Optional scheduled Night Mode automation (local-time window + manual
+   * override tracking). Absent on pre-schedule payloads; hydrated to defaults.
+   */
+  nightSchedule?: NightSchedule
+}
+
+/** Scheduled Night Mode automation window. */
+export interface NightSchedule {
+  enabled: boolean
+  /** Local-time minutes since midnight (0..1439). */
+  startMinutes: number
+  /** Local-time minutes since midnight (0..1439). */
+  endMinutes: number
+  /** Timestamp (ms) until which a manual toggle overrides the schedule. */
+  overrideUntilMs?: number
 }
 
 /** Per-site rule strategy (2.3): exclude listed sites, or only balance listed sites. */
@@ -316,6 +332,14 @@ export interface SetNightModeRequest {
   type: 'SET_NIGHT_MODE'
   enabled: boolean
 }
+export interface SetNightScheduleRequest {
+  type: 'SET_NIGHT_SCHEDULE'
+  schedule: {
+    enabled: boolean
+    startMinutes: number
+    endMinutes: number
+  }
+}
 export interface DismissReviewNudgeRequest {
   type: 'DISMISS_REVIEW_NUDGE'
 }
@@ -394,6 +418,7 @@ export type PopupToSwRequest =
   | ToggleSiteRuleRequest
   | SetSiteRulesRequest
   | SetNightModeRequest
+  | SetNightScheduleRequest
   | DismissReviewNudgeRequest
   | GetLogsRequest
   | ClearLogsRequest

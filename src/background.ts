@@ -36,6 +36,12 @@ import {
 } from '@/audio/config'
 import { AdaptiveLoudnessController } from '@/audio/controller'
 import {
+  DEFAULT_NIGHT_SCHEDULE,
+  nextBoundaryMs,
+  reconcileNightSchedule,
+  sanitizeNightSchedule,
+} from '@/audio/night-schedule'
+import {
   isNotification,
   POPUP_PORT_NAME,
   type IncomingMessage,
@@ -108,6 +114,7 @@ let settings: Settings = {
   responseSpeed: 'normal',
   strengthPct: 100,
   nightMode: false,
+  nightSchedule: { ...DEFAULT_NIGHT_SCHEDULE },
 }
 
 let limiter: LimiterSettings = { ...DEFAULT_LIMITER_SETTINGS }
@@ -771,24 +778,99 @@ async function handleSetSiteRules(
   return { siteRuleMode, siteRules }
 }
 
-async function handleSetNightMode(enabled: boolean): Promise<{ settings: Settings }> {
-  const next = Boolean(enabled)
-  if (next !== settings.nightMode) {
-    settings.nightMode = next
-    await persistSettings()
-    const eff = getEffectiveBalanceConfig()
-    await Promise.all(
-      Array.from(tabs.values()).map((t) =>
-        sendToTab(t.tabId, {
-          type: 'SET_CONFIG',
-          target: eff.targetLufs,
-          enabled: settings.enabled,
-          responseScale: RESPONSE_TIERS[eff.responseSpeed].scale,
-        }),
-      ),
-    )
-    maybeBalance(true)
+const NIGHT_ALARM_NAME = 'equalloud-night'
+
+async function syncNightAlarm(nextAlarmMs: number | null): Promise<void> {
+  try {
+    if (nextAlarmMs === null) {
+      await chrome.alarms?.clear?.(NIGHT_ALARM_NAME)
+    } else {
+      await chrome.alarms?.create?.(NIGHT_ALARM_NAME, { when: nextAlarmMs })
+    }
+  } catch {
+    /* unsupported in test/mock env */
   }
+}
+
+async function applyNightModeConfig(enabled: boolean): Promise<void> {
+  settings.nightMode = enabled
+  await persistSettings()
+  const eff = getEffectiveBalanceConfig()
+  await Promise.all(
+    Array.from(tabs.values()).map((t) =>
+      sendToTab(t.tabId, {
+        type: 'SET_CONFIG',
+        target: eff.targetLufs,
+        enabled: settings.enabled,
+        responseScale: RESPONSE_TIERS[eff.responseSpeed].scale,
+      }),
+    ),
+  )
+  maybeBalance(true)
+}
+
+async function reconcileNightScheduleState(nowMs = Date.now()): Promise<void> {
+  const schedule = sanitizeNightSchedule(settings.nightSchedule)
+  settings.nightSchedule = schedule
+  const res = reconcileNightSchedule(schedule, settings.nightMode, nowMs)
+  let dirty = false
+
+  if (res.clearOverride && schedule.overrideUntilMs !== undefined) {
+    delete schedule.overrideUntilMs
+    dirty = true
+  }
+
+  if (res.nextNightMode !== settings.nightMode) {
+    await applyNightModeConfig(res.nextNightMode)
+    dirty = false // applyNightModeConfig already persisted settings
+    pushStateToPopups()
+  } else if (dirty) {
+    await persistSettings()
+    pushStateToPopups()
+  }
+
+  await syncNightAlarm(res.nextAlarmMs)
+}
+
+async function handleSetNightMode(
+  enabled: boolean,
+  options: { fromSchedule?: boolean } = {},
+): Promise<{ settings: Settings }> {
+  const next = Boolean(enabled)
+  let dirty = false
+
+  if (!options.fromSchedule && settings.nightSchedule?.enabled) {
+    const sched = sanitizeNightSchedule(settings.nightSchedule)
+    sched.overrideUntilMs = nextBoundaryMs(Date.now(), sched.startMinutes, sched.endMinutes)
+    settings.nightSchedule = sched
+    dirty = true
+  }
+
+  if (next !== settings.nightMode) {
+    await applyNightModeConfig(next)
+  } else if (dirty) {
+    await persistSettings()
+  }
+
+  pushStateToPopups()
+  return { settings }
+}
+
+async function handleSetNightSchedule(raw: {
+  enabled: boolean
+  startMinutes: number
+  endMinutes: number
+}): Promise<{ settings: Settings }> {
+  const sanitized = sanitizeNightSchedule({
+    enabled: Boolean(raw?.enabled),
+    startMinutes: raw?.startMinutes,
+    endMinutes: raw?.endMinutes,
+  })
+  // Explicit schedule edit clears any prior manual override.
+  delete sanitized.overrideUntilMs
+  settings.nightSchedule = sanitized
+  await persistSettings()
+  await reconcileNightScheduleState(Date.now())
   pushStateToPopups()
   return { settings }
 }
@@ -963,6 +1045,8 @@ export async function handleMessage(
       return handleSetSiteRules(message.rules)
     case 'SET_NIGHT_MODE':
       return handleSetNightMode(message.enabled)
+    case 'SET_NIGHT_SCHEDULE':
+      return handleSetNightSchedule(message.schedule)
     case 'DISMISS_REVIEW_NUDGE':
       return handleDismissReviewNudge()
     case 'GET_LOGS':
@@ -1055,7 +1139,12 @@ chrome.tabs.onReplaced.addListener((_addedTabId, removedTabId) => {
 // and prune tabs that are no longer there.
 chrome.alarms.create('equalloud-scan', { periodInMinutes: ALARM_SCAN_PERIOD_MIN })
 chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === NIGHT_ALARM_NAME) {
+    void settingsLoaded.then(() => reconcileNightScheduleState())
+    return
+  }
   if (alarm.name !== 'equalloud-scan') return
+  void settingsLoaded.then(() => reconcileNightScheduleState())
   void scanTabs()
 })
 
@@ -1150,6 +1239,8 @@ chrome.commands?.onCommand?.addListener((command) => {
       if (active?.id != null && tabs.has(active.id)) {
         await handleToggleBalance(active.id)
       }
+    } else if (command === 'toggle-night-mode') {
+      await handleSetNightMode(!settings.nightMode)
     }
   })().catch((err) => log.error('command handler failed', err))
 })
@@ -1179,6 +1270,7 @@ chrome.runtime.onInstalled.addListener((details) => {
 chrome.runtime.onStartup.addListener(() => {
   void updateBadge()
   registerUninstallSurvey()
+  void settingsLoaded.then(() => reconcileNightScheduleState())
 })
 
 // Eagerly update badge and uninstall URL on every wake-up.
@@ -1190,6 +1282,9 @@ registerUninstallSurvey()
 // scan so PINGs go out within ~1s and tabs re-announce within a few seconds.
 // (scanTabs is async and self-contained; fire-and-forget on module load.)
 void scanTabs().catch((err) => log.error('initial scan failed', err))
+void settingsLoaded
+  .then(() => (settings.nightSchedule?.enabled ? reconcileNightScheduleState() : undefined))
+  .catch((err) => log.error('initial night schedule reconcile failed', err))
 
 // ---------------------------------------------------------------------------
 // Test helpers
@@ -1210,6 +1305,7 @@ export function resetState(): void {
     responseSpeed: 'normal',
     strengthPct: 100,
     nightMode: false,
+    nightSchedule: { ...DEFAULT_NIGHT_SCHEDULE },
   }
   limiter = { ...DEFAULT_LIMITER_SETTINGS }
   presets = FACTORY_PRESETS.map((p) => ({ ...p }))

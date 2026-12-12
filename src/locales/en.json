@@ -3,7 +3,8 @@
   "extDescription": "Automatically balance loudness across every audio/video tab. 100% on-device: no data is collected, uploaded, or tracked.",
   "commands": {
     "toggleGlobal": "Toggle global loudness balancing",
-    "toggleTab": "Toggle A/B bypass for current tab"
+    "toggleTab": "Toggle A/B bypass for current tab",
+    "toggleNightMode": "Toggle Night Mode"
   },
   "popup": {
     "title": "EqualLoud",
@@ -144,22 +145,11 @@
     "localeEn": "English",
     "localeZh": "简体中文"
   },
-  "diagnostics": {
-    "expand": "Diagnostics",
-    "collapse": "Close diagnostics",
-    "title": "Diagnostic Logs",
-    "subtitle": "Last {count} entries · warnings and errors",
-    "copy": "Copy logs",
-    "clear": "Clear",
-    "copied": "Copied {count} entries",
-    "empty": "No warnings or errors recorded",
-    "report": "Report issue",
+  "feedback": {
+    "label": "Feedback",
+    "tooltip": "Report an issue or suggestion on GitHub",
     "reportTitle": "[Bug] ",
-    "reportBody": "## What happened\n\n<!-- Describe the problem and what you expected instead. -->\n\n## Context\n\n- EqualLoud version: {version}\n- Browser: {browser}\n\n## Diagnostic logs\n\n<!-- The logs were copied to your clipboard — paste them between the triple backticks below (Cmd/Ctrl+V). -->\n\n```\n{logs}\n```\n",
-    "reportOpened": "Issue page opened — paste your logs there",
-    "tooltip": {
-      "title": "Recent warnings and errors. Copy when reporting an issue."
-    }
+    "reportBody": "## What happened\n\n<!-- Describe the problem and what you expected instead. -->\n\n## Context\n\n- EqualLoud version: {version}\n- Browser: {browser}\n"
   },
   "pro": {
     "label": "Pro",
@@ -232,7 +222,19 @@
     "label": "Night Mode",
     "tip": "Tames loud ads and explosions while lifting quiet dialogue (−18 LUFS, fast response). Turning it off restores your previous settings.",
     "on": "−18 LUFS · Fast",
-    "off": "OFF"
+    "off": "OFF",
+    "autoOn": "Auto · −18 LUFS",
+    "autoOff": "OFF · Auto {start}"
+  },
+  "nightSchedule": {
+    "title": "Night Mode automation",
+    "enableLabel": "Schedule Night Mode automatically",
+    "enableHint": "Automatically enables Night Mode during the chosen hours and restores your previous settings afterwards. Manual toggles stay effective until the next boundary.",
+    "start": "Start",
+    "end": "End",
+    "shortcutHint": "Keyboard shortcut: Alt+Shift+N (customisable in chrome://extensions/shortcuts)",
+    "activeHint": "Active window: {start} – {end}",
+    "overrideHint": "Manually overridden until {until}"
   },
   "reviewNudge": {
     "text": "Enjoying EqualLoud?",

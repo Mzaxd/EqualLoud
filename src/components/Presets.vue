@@ -20,6 +20,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { MAX_PRESETS, PRESET_NAME_MAX, PRESET_NOTE_MAX } from '@/audio/config'
+import { formatMinutesHHMM } from '@/audio/night-schedule'
 import InfoTip from '@/components/InfoTip.vue'
 import { useDebouncedCallback } from '@/composables/useDebouncedRef'
 import type { UserPreset } from '@/messages/protocol'
@@ -35,6 +36,17 @@ const presets = computed(() => tabsStore.presets)
 /** The last-applied preset, or null when the target is "custom" (no owner). */
 const activeId = computed(() => tabsStore.settings.activePresetId)
 const isNightMode = computed(() => tabsStore.isNightMode)
+const nightSchedule = computed(() => tabsStore.nightSchedule)
+const nightStateLabel = computed(() => {
+  const sched = nightSchedule.value
+  if (sched?.enabled) {
+    if (isNightMode.value) {
+      return sched.overrideUntilMs ? t('nightMode.on') : t('nightMode.autoOn')
+    }
+    return t('nightMode.autoOff', { start: formatMinutesHHMM(sched.startMinutes) })
+  }
+  return isNightMode.value ? t('nightMode.on') : t('nightMode.off')
+})
 const canAdd = computed(() => presets.value.length < MAX_PRESETS)
 
 /** Custom name wins; factory entries fall back to their i18n label. */
@@ -158,8 +170,8 @@ async function addPreset(): Promise<void> {
         :key="p.id"
         type="button"
         class="seg"
-        :class="{ active: activeId === p.id }"
-        :aria-pressed="activeId === p.id"
+        :class="{ active: !isNightMode && activeId === p.id }"
+        :aria-pressed="!isNightMode && activeId === p.id"
         @click="apply(p)"
       >
         <!-- Note bubble, top-RIGHT corner (its position since 2.0): the user's
@@ -245,7 +257,7 @@ async function addPreset(): Promise<void> {
         </span>
       </span>
       <span class="night-state">
-        {{ isNightMode ? t('nightMode.on') : t('nightMode.off') }}
+        {{ nightStateLabel }}
       </span>
     </button>
 

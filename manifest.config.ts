@@ -82,6 +82,12 @@ export default defineManifest({
       },
       description: '__MSG_commands_toggleTab__',
     },
+    'toggle-night-mode': {
+      suggested_key: {
+        default: 'Alt+Shift+N',
+      },
+      description: '__MSG_commands_toggleNightMode__',
+    },
   },
   content_scripts: [
     {

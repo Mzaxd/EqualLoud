@@ -728,6 +728,29 @@ describe('background service worker (EqualLoud coordinator)', () => {
     )
   })
 
+  it('reconciles Night Mode schedule and respects manual override until next boundary', async () => {
+    const now = new Date()
+    const curMinutes = now.getHours() * 60 + now.getMinutes()
+    const startMinutes = (curMinutes - 30 + 1440) % 1440
+    const endMinutes = (curMinutes + 60) % 1440
+
+    const res = (await background.handleMessage({
+      type: 'SET_NIGHT_SCHEDULE',
+      schedule: { enabled: true, startMinutes, endMinutes },
+    })) as { settings: { nightMode: boolean; nightSchedule?: { enabled: boolean } } }
+
+    expect(res.settings.nightSchedule?.enabled).toBe(true)
+    expect(res.settings.nightMode).toBe(true)
+
+    const offRes = (await background.handleMessage({
+      type: 'SET_NIGHT_MODE',
+      enabled: false,
+    })) as { settings: { nightMode: boolean; nightSchedule?: { overrideUntilMs?: number } } }
+
+    expect(offRes.settings.nightMode).toBe(false)
+    expect(typeof offRes.settings.nightSchedule?.overrideUntilMs).toBe('number')
+  })
+
   // --- multi-frame isolation (all_frames: true, 2.3) --------------------------
 
   it('keeps the tab alive when a secondary iframe unloads while another frame is active', async () => {

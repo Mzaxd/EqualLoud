@@ -66,7 +66,9 @@ test.describe('real action popup (chrome.action.openPopup)', () => {
 
     // Footer version tracks package.json — the manifest/popup contract
     // (manifest.config.ts reads this same version at build time).
-    expect(await popup.textOf('.pri')).toContain(`EqualLoud · v${pkg.version}`)
+    const footerText = await popup.textOf('.pri')
+    expect(footerText).toContain(`v${pkg.version}`)
+    expect(footerText).not.toContain('EqualLoud')
 
     // No media playing → the calm empty state, not a phantom tab row.
     expect(await popup.exists('.empty-state')).toBe(true)

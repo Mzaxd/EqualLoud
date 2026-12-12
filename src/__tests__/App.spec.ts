@@ -132,4 +132,17 @@ describe('App', () => {
     })
     expect(wrapper.find('.ghost').exists()).toBe(true)
   })
+
+  it('renders only the version and GitHub link in the footer without EqualLoud', () => {
+    const wrapper = mount(App, {
+      global: {
+        plugins: [i18n],
+      },
+    })
+    const footer = wrapper.find('.pri')
+    expect(footer.exists()).toBe(true)
+    expect(footer.text()).toMatch(/v\d+\.\d+\.\d+/)
+    expect(footer.text()).not.toContain('EqualLoud')
+    expect(footer.find('a.gh').exists()).toBe(true)
+  })
 })

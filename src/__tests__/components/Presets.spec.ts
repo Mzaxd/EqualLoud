@@ -208,4 +208,45 @@ describe('Presets', () => {
       expect(wrapper.get('textarea.note').element.value).toBe('My everyday target')
     })
   })
+
+  describe('when Night Mode is active', () => {
+    beforeEach(() => {
+      vi.doMock('@/stores/tabs', () => ({
+        useTabsStore: () => ({
+          presets: [FACTORY_STREAMING, CUSTOM_EVENING],
+          settings: {
+            enabled: true,
+            targetLufs: -14,
+            activePresetId: 'streaming',
+            maxBoostDb: 24,
+            maxCutDb: 60,
+            nightMode: true,
+          },
+          isNightMode: true,
+          applyPreset: mocks.applyPreset,
+          savePresets: mocks.savePresets,
+          toggleNightMode: vi.fn(async () => true),
+          setNightMode: vi.fn(async () => true),
+        }),
+      }))
+    })
+
+    it('unhighlights all preset blocks while keeping the night bar active', async () => {
+      vi.resetModules()
+      setActivePinia(createPinia())
+      const { default: PresetsNight } = await import('@/components/Presets.vue')
+      const wrapper = mount(PresetsNight, { global: { plugins: [i18n] } })
+
+      const segs = wrapper.findAll('.seg:not(.add)')
+      expect(segs).toHaveLength(2)
+      for (const seg of segs) {
+        expect(seg.classes()).not.toContain('active')
+        expect(seg.attributes('aria-pressed')).toBe('false')
+      }
+
+      const nightBar = wrapper.get('.night-bar')
+      expect(nightBar.classes()).toContain('active')
+      expect(nightBar.attributes('aria-pressed')).toBe('true')
+    })
+  })
 })

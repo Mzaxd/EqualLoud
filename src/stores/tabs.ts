@@ -3,10 +3,11 @@ import { ref, computed } from 'vue'
 
 import { MIN_BLOCKS_FOR_RELIABLE_LUFS } from '@/audio/balance'
 import { DEFAULT_MAX_GAIN_DB, FACTORY_PRESETS, PRO_MAX_CUT_DB } from '@/audio/config'
+import { DEFAULT_NIGHT_SCHEDULE } from '@/audio/night-schedule'
 import {
   POPUP_PORT_NAME,
   type LimiterSettings,
-  type LogEntry,
+  type NightSchedule,
   type Settings,
   type SiteRule,
   type SiteRuleMode,
@@ -39,13 +40,6 @@ export function hasEnoughSamples(lufs: TabLufs): boolean {
   return lufs.blockCount >= MIN_BLOCKS_FOR_RELIABLE_LUFS
 }
 
-/** Render one {@link LogEntry} as a single grep-friendly text line. */
-function formatLogEntry(e: LogEntry): string {
-  const iso = new Date(e.ts).toISOString()
-  const data = e.data === undefined ? '' : ' ' + JSON.stringify(e.data)
-  return `${iso} [${e.level}] [${e.scope}] ${e.msg}${data}`
-}
-
 export const useTabsStore = defineStore('tabs', () => {
   const tabs = ref<CapturedTab[]>([])
   // Fallback literal mirrors the SW's factory Settings (config.ts defaults) —
@@ -60,6 +54,7 @@ export const useTabsStore = defineStore('tabs', () => {
     responseSpeed: 'normal',
     strengthPct: 100,
     nightMode: false,
+    nightSchedule: { ...DEFAULT_NIGHT_SCHEDULE },
   })
   const presets = ref<UserPreset[]>(FACTORY_PRESETS.map((p) => ({ ...p })))
   const siteRuleMode = ref<SiteRuleMode>('blacklist')
@@ -94,6 +89,9 @@ export const useTabsStore = defineStore('tabs', () => {
   const maxBoostDb = computed(() => settings.value.maxBoostDb)
   const maxCutDb = computed(() => settings.value.maxCutDb)
   const isNightMode = computed(() => settings.value.nightMode)
+  const nightSchedule = computed<NightSchedule>(
+    () => settings.value.nightSchedule ?? DEFAULT_NIGHT_SCHEDULE,
+  )
 
   const isLimiterEnabled = computed(() => limiter.value.enabled)
   const limiterThreshold = computed(() => limiter.value.thresholdDb)
@@ -351,6 +349,24 @@ export const useTabsStore = defineStore('tabs', () => {
     if (!ok) settings.value = { ...settings.value, nightMode: !next }
   }
 
+  async function setNightSchedule(schedule: {
+    enabled: boolean
+    startMinutes: number
+    endMinutes: number
+  }): Promise<boolean> {
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: 'SET_NIGHT_SCHEDULE',
+        schedule,
+      })) as { settings?: Settings }
+      if (resp.settings) settings.value = resp.settings
+      return true
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Failed'
+      return false
+    }
+  }
+
   async function dismissReviewNudge(): Promise<void> {
     showReviewNudge.value = false
     try {
@@ -362,41 +378,6 @@ export const useTabsStore = defineStore('tabs', () => {
 
   function clearError(): void {
     error.value = null
-  }
-
-  // --- diagnostics ---------------------------------------------------------------
-
-  /**
-   * Fetch the SW's recent log entries and render them as a plain-text block
-   * suitable for pasting into an issue report. Each line:
-   *   `2026-06-18T09:12:03.421Z [warn] [sw] balance throttled {"data":...}`
-   * Returns the formatted text so the caller (Diagnostics.vue) can show a
-   * "copied N entries" toast; rejects (→ null) when the SW is unreachable.
-   */
-  async function exportLogs(): Promise<string | null> {
-    try {
-      const resp = (await chrome.runtime.sendMessage({ type: 'GET_LOGS' })) as
-        | {
-            entries?: LogEntry[]
-          }
-        | undefined
-      if (!resp || !Array.isArray(resp.entries)) return null
-      return resp.entries.map(formatLogEntry).join('\n')
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to export logs'
-      return null
-    }
-  }
-
-  /** Delete every buffered entry in the SW. Returns success for the UI toast. */
-  async function clearLogs(): Promise<boolean> {
-    try {
-      await chrome.runtime.sendMessage({ type: 'CLEAR_LOGS' })
-      return true
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to clear logs'
-      return false
-    }
   }
 
   // --- Port connection (replaces polling) --------------------------------------
@@ -505,6 +486,7 @@ export const useTabsStore = defineStore('tabs', () => {
     maxBoostDb,
     maxCutDb,
     isNightMode,
+    nightSchedule,
     isLimiterEnabled,
     limiterThreshold,
     limiterAttack,
@@ -531,11 +513,10 @@ export const useTabsStore = defineStore('tabs', () => {
     saveSiteRules,
     setNightMode,
     toggleNightMode,
+    setNightSchedule,
     dismissReviewNudge,
     startConnection,
     stopConnection,
     clearError,
-    exportLogs,
-    clearLogs,
   }
 })
