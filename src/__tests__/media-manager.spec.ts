@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 
 import {
+  isSupersededMedia,
   MediaManager,
   pickPrimaryMedia,
   queryAllMediaElements,
@@ -379,5 +380,135 @@ describe('MediaManager (Document Picture-in-Picture)', () => {
       manager.stop()
       document.body.innerHTML = ''
     }
+  })
+
+  describe('Bilibili seamless-replacement ghost audio guard', () => {
+    it('identifies superseded bpx-player-seamless-replacement only once a sibling is playable', () => {
+      document.body.innerHTML = ''
+      const wrap = document.createElement('div')
+      wrap.className = 'bpx-player-video-wrap'
+      const oldVideo = document.createElement('video')
+      oldVideo.className = 'bpx-player-seamless-replacement'
+      wrap.appendChild(oldVideo)
+      document.body.appendChild(wrap)
+
+      try {
+        // Alone in container: not superseded.
+        expect(isSupersededMedia(oldVideo)).toBe(false)
+        expect(shouldAttach(oldVideo)).toBe(true)
+
+        // New sibling inserted, but not yet playable (readyState 0, currentTime 0).
+        const newVideo = document.createElement('video')
+        Object.defineProperty(newVideo, 'readyState', { value: 1, configurable: true })
+        wrap.appendChild(newVideo)
+        expect(isSupersededMedia(oldVideo)).toBe(false)
+
+        // New sibling becomes playable (readyState >= 2): old video is now superseded.
+        Object.defineProperty(newVideo, 'readyState', { value: 2, configurable: true })
+        expect(isSupersededMedia(oldVideo)).toBe(true)
+        expect(shouldAttach(oldVideo)).toBe(false)
+        expect(isSupersededMedia(newVideo)).toBe(false)
+      } finally {
+        document.body.innerHTML = ''
+      }
+    })
+
+    it('detaches old bpx-player-seamless-replacement when sibling becomes playable via loadeddata', async () => {
+      document.body.innerHTML = ''
+      const wrap = document.createElement('div')
+      wrap.className = 'bpx-player-video-wrap'
+      const oldVideo = document.createElement('video')
+      wrap.appendChild(oldVideo)
+      document.body.appendChild(wrap)
+
+      const disposes = new Map<HTMLMediaElement, ReturnType<typeof vi.fn>>()
+      const manager = new MediaManager((el) => {
+        const dispose = vi.fn()
+        disposes.set(el, dispose)
+        return {
+          setGain: vi.fn(),
+          setResponseScale: vi.fn(),
+          setLimiter: vi.fn(),
+          onLufs: () => () => {},
+          resetLufs: vi.fn(),
+          dispose,
+        }
+      })
+      manager.start()
+
+      try {
+        expect(manager.getPrimary()).toBe(oldVideo)
+
+        // Bilibili tags oldVideo and appends newVideo (not yet loaded).
+        oldVideo.classList.add('bpx-player-seamless-replacement')
+        const newVideo = document.createElement('video')
+        Object.defineProperty(newVideo, 'readyState', { value: 0, configurable: true })
+        wrap.appendChild(newVideo)
+        await Promise.resolve()
+        await Promise.resolve()
+
+        // During transition before newVideo is playable, oldVideo stays attached.
+        expect(disposes.get(oldVideo)).not.toHaveBeenCalled()
+        expect(manager.getHandleFor(newVideo)).toBeDefined()
+
+        // Once newVideo reaches HAVE_CURRENT_DATA and fires loadeddata, oldVideo is pruned.
+        Object.defineProperty(newVideo, 'readyState', { value: 2, configurable: true })
+        newVideo.dispatchEvent(new Event('loadeddata', { bubbles: false }))
+
+        expect(disposes.get(oldVideo)).toHaveBeenCalledTimes(1)
+        expect(manager.getHandleFor(oldVideo)).toBeUndefined()
+        expect(manager.getPrimary()).toBe(newVideo)
+
+        // Subsequent rescan must not re-attach the superseded ghost element.
+        manager.rescan()
+        expect(manager.getHandleFor(oldVideo)).toBeUndefined()
+      } finally {
+        manager.stop()
+        document.body.innerHTML = ''
+      }
+    })
+
+    it('detaches old video when bpx-player-seamless-replacement class is added after sibling is already playable', async () => {
+      document.body.innerHTML = ''
+      const wrap = document.createElement('div')
+      wrap.className = 'bpx-player-video-wrap'
+      const oldVideo = document.createElement('video')
+      const newVideo = document.createElement('video')
+      Object.defineProperty(newVideo, 'readyState', { value: 4, configurable: true })
+      wrap.appendChild(oldVideo)
+      wrap.appendChild(newVideo)
+      document.body.appendChild(wrap)
+
+      const disposes = new Map<HTMLMediaElement, ReturnType<typeof vi.fn>>()
+      const manager = new MediaManager((el) => {
+        const dispose = vi.fn()
+        disposes.set(el, dispose)
+        return {
+          setGain: vi.fn(),
+          setResponseScale: vi.fn(),
+          setLimiter: vi.fn(),
+          onLufs: () => () => {},
+          resetLufs: vi.fn(),
+          dispose,
+        }
+      })
+      manager.start()
+
+      try {
+        expect(disposes.get(oldVideo)).not.toHaveBeenCalled()
+
+        // Class added later on the already-attached oldVideo.
+        oldVideo.classList.add('bpx-player-seamless-replacement')
+        await Promise.resolve()
+        await Promise.resolve()
+
+        expect(disposes.get(oldVideo)).toHaveBeenCalledTimes(1)
+        expect(manager.getHandleFor(oldVideo)).toBeUndefined()
+        expect(manager.getPrimary()).toBe(newVideo)
+      } finally {
+        manager.stop()
+        document.body.innerHTML = ''
+      }
+    })
   })
 })

@@ -88,13 +88,46 @@ function score(c: MediaCandidate): number {
 }
 
 /**
+ * Whether `el` is a superseded seamless-replacement placeholder node that must
+ * not stay connected to the Web Audio output graph.
+ *
+ * Bilibili's `bpx-player` swaps `<video>` elements during background/Space
+ * resume or quality changes by tagging the old `<video>` with
+ * `bpx-player-seamless-replacement` and inserting a new `<video>` sibling in
+ * `.bpx-player-video-wrap`. When the player's teardown stalls, the old
+ * `<video>` remains in the DOM playing (`paused === false`) while controls bind
+ * to the new `<video>`, producing offset double audio that keeps playing even
+ * after pausing.
+ *
+ * Once a non-replacement sibling media element in the same parent has playable
+ * data (`readyState >= 2`) or has advanced (`currentTime > 0`), detaching the
+ * `bpx-player-seamless-replacement` element disconnects its
+ * `MediaElementAudioSourceNode` and silences the ghost stream immediately.
+ */
+export function isSupersededMedia(el: HTMLMediaElement): boolean {
+  if (!el.classList?.contains('bpx-player-seamless-replacement')) return false
+  const parent = el.parentElement
+  if (!parent) return false
+  const siblings = parent.querySelectorAll<HTMLMediaElement>('video, audio')
+  for (let i = 0; i < siblings.length; i++) {
+    const sibling = siblings[i]!
+    if (sibling === el) continue
+    if (sibling.classList?.contains('bpx-player-seamless-replacement')) continue
+    if (sibling.readyState >= 2 || sibling.currentTime > 0) return true
+  }
+  return false
+}
+
+/**
  * Whether the manager should attach to a media element at all. We skip elements
- * that are far too short to be real media (data: URIs, zero-length beeps) and
- * ones already detached from the DOM. Attaching is cheap but re-creating an
- * AudioContext source for a 0.1s blip is wasteful.
+ * that are far too short to be real media (data: URIs, zero-length beeps),
+ * ones already detached from the DOM, and superseded replacement placeholders.
+ * Attaching is cheap but re-creating an AudioContext source for a 0.1s blip is
+ * wasteful.
  */
 export function shouldAttach(el: HTMLMediaElement): boolean {
   if (!el.isConnected) return false
+  if (isSupersededMedia(el)) return false
   // A media element with no source at all can still load one later, so don't
   // reject on missing src; but a finite non-positive duration usually means a
   // decorative blip. NaN duration (streaming, not yet known) is fine.
@@ -146,6 +179,7 @@ export class MediaManager {
   private readonly observedRoots = new Set<ShadowRoot>()
   private readonly observedPipWindows = new Map<Window, { doc: Document; onPageHide: () => void }>()
   private readonly observer: MutationObserver
+  private readonly classObserver: MutationObserver
   private primary: HTMLMediaElement | null = null
   private lastHandledEvent: Event | null = null
   private stopped = false
@@ -177,6 +211,10 @@ export class MediaManager {
     if (ev.type === 'loadstart' || ev.type === 'emptied') {
       this.handles.get(el)?.resetLufs()
     }
+    // A replacement <video> becoming playable/playing/paused supersedes any
+    // lingering `bpx-player-seamless-replacement` sibling; prune it before
+    // repicking so we disconnect its ghost audio immediately.
+    this.pruneSuperseded()
     // play/pause/durationchange/loadedmetadata all shift the primary scoring
     // (F4 weights !paused heavily; duration/videoWidth feed the tie-breakers).
     // A cheap repick — no DOM query, no attach/detach — so firing on every
@@ -219,6 +257,22 @@ export class MediaManager {
         })
       }
     })
+
+    // Per-element class observer (non-subtree, attached media elements only) so
+    // tagging an existing `<video>` as `bpx-player-seamless-replacement` after
+    // its replacement is already ready detaches the ghost element immediately
+    // without observing document-wide `class` churn.
+    let pruneQueued = false
+    this.classObserver = new MutationObserver(() => {
+      if (!pruneQueued) {
+        pruneQueued = true
+        queueMicrotask(() => {
+          pruneQueued = false
+          if (this.stopped) return
+          this.pruneSuperseded()
+        })
+      }
+    })
   }
 
   private readonly onPipEnter = (ev: Event): void => {
@@ -249,6 +303,7 @@ export class MediaManager {
   stop(): void {
     this.stopped = true
     this.observer.disconnect()
+    this.classObserver.disconnect()
     getDocumentPip()?.removeEventListener('enter', this.onPipEnter)
     for (const pipWin of Array.from(this.observedPipWindows.keys())) {
       this.detachPipWindow(pipWin)
@@ -307,9 +362,9 @@ export class MediaManager {
       elements.push(...queryAllMediaElements(entry.doc, onShadowRoot))
     }
 
-    // Detach elements no longer present.
+    // Detach elements no longer present or superseded by a replacement player.
     for (const el of Array.from(this.handles.keys())) {
-      if (!elements.includes(el)) {
+      if (!elements.includes(el) || isSupersededMedia(el)) {
         this.detach(el)
       }
     }
@@ -322,6 +377,7 @@ export class MediaManager {
       const handle = this.attach(el)
       if (handle) {
         this.handles.set(el, handle)
+        this.classObserver.observe(el, { attributes: true, attributeFilter: ['class'] })
         attached = true
       }
     }
@@ -356,6 +412,19 @@ export class MediaManager {
     pipWin.removeEventListener('pagehide', entry.onPageHide)
     for (const type of MEDIA_REPICK_EVENTS) {
       entry.doc.removeEventListener(type, this.onMediaEvent, { capture: true })
+    }
+  }
+
+  private pruneSuperseded(): void {
+    let pruned = false
+    for (const el of Array.from(this.handles.keys())) {
+      if (isSupersededMedia(el)) {
+        this.detach(el)
+        pruned = true
+      }
+    }
+    if (pruned && this.primary === null) {
+      this.repickPrimary()
     }
   }
 
@@ -430,6 +499,7 @@ const MEDIA_REPICK_EVENTS = [
   'pause',
   'durationchange',
   'loadedmetadata',
+  'loadeddata',
   'loadstart',
   'emptied',
 ] as const
