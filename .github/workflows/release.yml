@@ -1,6 +1,10 @@
 # Release: triggered by pushing a `v*` tag (e.g. `v2.0.0`).
-# Builds the extension, publishes release/release.zip as a GitHub Release asset,
-# AND auto-uploads to the Chrome Web Store (publishing a new version for review).
+# Builds the extension, publishes release/equalloud-v<version>.{zip,crx} as
+# GitHub Release assets, AND auto-uploads the .zip to the Chrome Web Store
+# (publishing a new version for review).
+#
+# Optional secret for deterministic .crx Extension ID:
+#   CRX_PRIVATE_KEY (PEM-encoded RSA private key; falls back to ephemeral key)
 #
 # CWS upload uses chrome-webstore-upload-cli (fregante) with 5 secrets
 # (Settings → Secrets → Actions):
@@ -64,6 +68,8 @@ jobs:
         run: pnpm test:eval
 
       - name: Build
+        env:
+          CRX_PRIVATE_KEY: ${{ secrets.CRX_PRIVATE_KEY }}
         run: pnpm build
 
       - name: Extract version from tag
@@ -72,7 +78,7 @@ jobs:
         # can build a clean RELEASE_NOTES-v2.0.0.md path below.
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Create GitHub Release with release.zip
+      - name: Create GitHub Release with zip & crx
         uses: softprops/action-gh-release@v2
         with:
           name: v${{ steps.version.outputs.version }}
@@ -82,14 +88,15 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
-            release/release.zip
+            release/equalloud-v${{ steps.version.outputs.version }}.zip
+            release/equalloud-v${{ steps.version.outputs.version }}.crx
 
-      # Upload the artifact so the publish-cws job can fetch it without rebuilding.
-      - name: Upload release.zip artifact
+      # Upload the zip artifact so the publish-cws job can fetch it without rebuilding.
+      - name: Upload release zip artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-zip
-          path: release/release.zip
+          path: release/equalloud-v*.zip
 
   publish-cws:
     name: Publish to Chrome Web Store
@@ -98,7 +105,7 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - name: Download release.zip
+      - name: Download release zip
         uses: actions/download-artifact@v4
         with:
           name: release-zip
@@ -113,7 +120,7 @@ jobs:
       # the mode — `upload` alone only uploads (a silent no-publish draft!);
       # running with NO subcommand uploads AND publishes. Verified in
       # v4.0.1 source/config.js ("autoPublish: !command"). Success looks like:
-      # "Fetching token... / Uploading release.zip... / Publishing... / status".
+      # "Fetching token... / Uploading ... / Publishing... / status".
       - name: Upload & publish to Chrome Web Store
         env:
           EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
@@ -121,4 +128,4 @@ jobs:
           CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
           REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
           PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
-        run: npx chrome-webstore-upload-cli@4 --source release/release.zip
+        run: npx chrome-webstore-upload-cli@4 --source release/equalloud-v*.zip

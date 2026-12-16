@@ -14,6 +14,7 @@ dist-ssr
 coverage
 *.local
 release
+*.pem
 
 # Generated locales (created by i18n-locales plugin)
 public/_locales
@@ -54,3 +55,6 @@ video/
 eval/audio-samples/*
 !eval/audio-samples/README.md
 eval/reports/
+
+# Local marketing/redesign staging workspace
+redesign-staging/

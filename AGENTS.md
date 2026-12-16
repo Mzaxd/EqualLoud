@@ -38,7 +38,7 @@ pnpm install
 pnpm dev                    # Vite dev server with CRXJS HMR
 
 # Build & Verify
-pnpm build                  # Runs type-check + vite build -> dist/ & release/release.zip
+pnpm build                  # Runs type-check + vite build -> dist/ & release/equalloud-v<version>.{zip,crx}
 pnpm verify:dist            # Verify built dist/ bundle integrity
 pnpm type-check             # vue-tsc --build
 pnpm lint                   # eslint . --fix --cache

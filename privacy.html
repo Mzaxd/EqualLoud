@@ -460,7 +460,7 @@
     <header class="doc-head">
       <p class="kicker">§ Privacy</p>
       <h1>Privacy, in one sentence.</h1>
-      <p class="dateline">EqualLoud · Effective 2026-06-18 · v1.1.0</p>
+      <p class="dateline">EqualLoud · Effective 2026-12-13 · v3.0.0</p>
     </header>
 
     <div class="lede">
@@ -505,7 +505,7 @@
           none of them move data off your device:
         </p>
         <table>
-          <caption>Permission manifest · v1.1.0</caption>
+          <caption>Permission manifest · v3.0.0</caption>
           <thead>
             <tr>
               <th scope="col">Permission</th>
@@ -534,16 +534,18 @@
             <tr>
               <td>storage</td>
               <td>
-                To remember your settings (target loudness, limiter config,
-                UI locale) across browser restarts. Stored only in
-                <code>chrome.storage.local</code> on your device.
+                To remember your settings (target loudness, presets, site rules,
+                Night Mode schedule, Pro controls, UI locale) across browser
+                restarts. Stored only in <code>chrome.storage.local</code> on
+                your device.
               </td>
             </tr>
             <tr>
               <td>alarms</td>
               <td>
-                A periodic housekeeping timer that prunes closed tabs and
-                recovers state after the service worker sleeps.
+                A periodic housekeeping timer that prunes closed tabs, drives
+                local Night Mode schedule transitions, and recovers state after
+                the service worker sleeps.
               </td>
             </tr>
             <tr>

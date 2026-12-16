@@ -1,6 +1,6 @@
 {
   "name": "equalloud",
-  "version": "2.3.0",
+  "version": "3.0.0",
   "description": "Automatically balance loudness across every video/audio tab — install and forget.",
   "keywords": [
     "chrome-extension",
@@ -42,7 +42,7 @@
     "sample:import": "node scripts/import-sample.mjs",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
-    "build-only": "vite build",
+    "build-only": "vite build && node scripts/pack-crx.mjs",
     "type-check": "vue-tsc --build",
     "lint": "eslint . --fix --cache",
     "format": "prettier --write src/"

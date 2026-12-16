@@ -3,7 +3,12 @@ import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const DIST = join(ROOT, 'dist')
-const RELEASE_ZIP = join(ROOT, 'release', 'release.zip')
+const pkgPath = join(ROOT, 'package.json')
+const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
+const RELEASE_ZIP_NAME = `equalloud-v${pkg.version}.zip`
+const RELEASE_CRX_NAME = `equalloud-v${pkg.version}.crx`
+const RELEASE_ZIP = join(ROOT, 'release', RELEASE_ZIP_NAME)
+const RELEASE_CRX = join(ROOT, 'release', RELEASE_CRX_NAME)
 
 const REQUIRED_PERMISSIONS = ['alarms', 'favicon', 'storage', 'tabs']
 const FORBIDDEN_PERMISSIONS = ['activeTab', 'offscreen', 'tabCapture', 'webRequest']
@@ -48,12 +53,10 @@ function listFilesRecursive(dir, base = dir) {
 }
 
 // 1. Manifest + package.json version parity
-const pkgPath = join(ROOT, 'package.json')
 const manifestPath = join(DIST, 'manifest.json')
 if (!existsSync(manifestPath)) {
   fail('Missing dist/manifest.json (run pnpm build first)')
 } else {
-  const pkg = readJson(pkgPath)
   const manifest = readJson(manifestPath)
 
   if (manifest.manifest_version !== 3) {
@@ -141,13 +144,24 @@ if (!existsSync(manifestPath)) {
   }
 }
 
-// 5. Release zip verification
+// 5. Release zip & crx verification
 if (!existsSync(RELEASE_ZIP)) {
-  fail('Missing release/release.zip')
+  fail(`Missing release/${RELEASE_ZIP_NAME}`)
 } else {
   const zipSize = statSync(RELEASE_ZIP).size
   if (zipSize <= 10_000) {
-    fail(`release/release.zip too small (${zipSize} bytes)`)
+    fail(`release/${RELEASE_ZIP_NAME} too small (${zipSize} bytes)`)
+  }
+}
+
+if (!existsSync(RELEASE_CRX)) {
+  fail(`Missing release/${RELEASE_CRX_NAME}`)
+} else {
+  const crxBuf = readFileSync(RELEASE_CRX)
+  if (crxBuf.length <= 10_000) {
+    fail(`release/${RELEASE_CRX_NAME} too small (${crxBuf.length} bytes)`)
+  } else if (crxBuf.subarray(0, 4).toString('ascii') !== 'Cr24' || crxBuf.readUInt32LE(4) !== 3) {
+    fail(`release/${RELEASE_CRX_NAME} has invalid CRX3 header`)
   }
 }
 

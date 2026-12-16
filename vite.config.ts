@@ -23,7 +23,7 @@ export default defineConfig({
     }),
     i18nLocalesPlugin(),
     crx({ manifest }),
-    zipPack({ outDir: 'release', outFileName: 'release.zip' }),
+    zipPack({ outDir: 'release', outFileName: `equalloud-v${pkg.version}.zip` }),
   ],
   build: {
     rollupOptions: {
