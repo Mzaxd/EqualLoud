@@ -109,6 +109,14 @@ async function handleToggleBalance(tabId: number): Promise<void> {
   await tabsStore.toggleBalance(tabId)
 }
 
+async function handleToggleLock(tabId: number): Promise<void> {
+  await tabsStore.toggleTabLock(tabId)
+}
+
+function isLocked(tab: { lockedGainDb?: number | null }): boolean {
+  return typeof tab.lockedGainDb === 'number' && Number.isFinite(tab.lockedGainDb)
+}
+
 async function handleToggleSiteRule(hostname: string | undefined): Promise<void> {
   if (!hostname) return
   await tabsStore.toggleSiteRule(hostname)
@@ -176,6 +184,26 @@ const globalEnabled = computed(() => tabsStore.isAutoBalancing)
               t('siteRules.siteDisabledBadge')
             }}</span>
             <span
+              v-else-if="globalEnabled && tab.balanceEnabled && tab.fallbackReason === 'drm'"
+              class="gain muted fallback"
+              :title="t('tabs.status.drmHint')"
+            >
+              {{ t('tabs.status.drmBadge') }}
+            </span>
+            <span
+              v-else-if="globalEnabled && tab.balanceEnabled && tab.fallbackReason === 'cors'"
+              class="gain muted fallback"
+              :title="t('tabs.status.corsHint')"
+            >
+              {{ t('tabs.status.corsBadge') }}
+            </span>
+            <span
+              v-else-if="globalEnabled && tab.balanceEnabled && isLocked(tab)"
+              :class="[gainClass(tab.lockedGainDb!), 'locked']"
+            >
+              {{ formatGain(tab.lockedGainDb!) }}
+            </span>
+            <span
               v-else-if="globalEnabled && tab.balanceEnabled && !isAnalyzing(tab)"
               :class="gainClass(tab.appliedGainDb)"
             >
@@ -200,6 +228,53 @@ const globalEnabled = computed(() => tabsStore.isAutoBalancing)
             <span v-if="professional && formatMicro(tab)" class="micro">{{
               formatMicro(tab)
             }}</span>
+          </button>
+
+          <button
+            v-if="
+              globalEnabled &&
+              !tab.siteDisabled &&
+              !tab.fallbackReason &&
+              (tab.balanceEnabled || isLocked(tab))
+            "
+            type="button"
+            class="lock-btn"
+            :class="{ locked: isLocked(tab) }"
+            :aria-label="isLocked(tab) ? t('tabs.lock.unlockHint') : t('tabs.lock.lockHint')"
+            :aria-pressed="isLocked(tab)"
+            :title="isLocked(tab) ? t('tabs.lock.unlockHint') : t('tabs.lock.lockHint')"
+            @click.stop="handleToggleLock(tab.tabId)"
+          >
+            <svg
+              v-if="isLocked(tab)"
+              viewBox="0 0 24 24"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="4" y="11" width="16" height="10" rx="2" />
+              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+            </svg>
+            <svg
+              v-else
+              viewBox="0 0 24 24"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="4" y="11" width="16" height="10" rx="2" />
+              <path d="M8 11V7a4 4 0 0 1 7.4-2" />
+            </svg>
           </button>
 
           <button
@@ -294,6 +369,7 @@ const globalEnabled = computed(() => tabsStore.isAutoBalancing)
     opacity 0.2s;
 }
 
+.lock-btn,
 .site-btn {
   width: 26px;
   height: 26px;
@@ -312,15 +388,24 @@ const globalEnabled = computed(() => tabsStore.isAutoBalancing)
     border-color 0.15s;
 }
 
+.tab-row:hover .lock-btn,
+.lock-btn:focus-visible,
+.lock-btn.locked,
 .tab-row:hover .site-btn,
 .site-btn:focus-visible,
 .site-btn.excluded {
   opacity: 1;
 }
 
+.lock-btn:hover,
 .site-btn:hover {
   color: var(--fg);
   border-color: var(--hair);
+}
+
+.lock-btn.locked {
+  color: var(--honey);
+  border-color: color-mix(in oklch, var(--honey) 55%, transparent);
 }
 
 .site-btn.excluded {
@@ -398,6 +483,14 @@ const globalEnabled = computed(() => tabsStore.isAutoBalancing)
   font-weight: 500;
   font-size: 11.5px;
   font-family: var(--font-ui);
+}
+
+.gain.muted.fallback {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  padding: 2px 5px;
+  border: 1px solid var(--hair);
 }
 
 /* Pro-mode micro-reading (integrated · LRA). Sits at the far right, dimmed. */

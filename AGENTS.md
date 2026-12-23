@@ -1,6 +1,6 @@
 # AGENTS.md — EqualLoud
 
-EqualLoud (v2.3.0) is a Chrome MV3 extension that automatically balances loudness across video/audio tabs toward a target LUFS (default `-14`) by intercepting `<video>`/`<audio>` elements via `createMediaElementSource`, `GainNode`, and custom `AudioWorklet` processors—without `tabCapture`, `activeTab`, or offscreen documents.
+EqualLoud (v3.1.0) is a Chrome MV3 extension that automatically balances loudness across video/audio tabs toward a target LUFS (default `-14`) by intercepting `<video>`/`<audio>` elements via `createMediaElementSource`, `GainNode`, and custom `AudioWorklet` processors—without `tabCapture`, `activeTab`, or offscreen documents.
 
 ## Tech Stack
 

@@ -97,9 +97,17 @@
       "bypass": "BYPASS",
       "dash": "—"
     },
+    "lock": {
+      "lockHint": "Lock current gain (immune to audio refresh)",
+      "unlockHint": "Gain locked (click to resume auto-balance)"
+    },
     "status": {
       "collecting": "Analyzing…",
-      "ready": "Balanced"
+      "ready": "Balanced",
+      "drmBadge": "DRM",
+      "drmHint": "DRM-protected stream — attenuation-only fallback (no boost). Tip: switch to a stereo audio track in the player if dialogue is quiet.",
+      "corsBadge": "CORS",
+      "corsHint": "Cross-origin audio restricted by site — attenuation-only fallback (no boost)."
     }
   },
   "settings": {
@@ -183,7 +191,14 @@
     "reloadAll": "Reload all audio tabs",
     "reloaded": "Reloaded",
     "localeEn": "English",
-    "localeZh": "简体中文"
+    "localeZh": "简体中文",
+    "diagnosticsTitle": "Diagnostics",
+    "diagnosticsHint": "100% local warning & error buffer for bug reports — nothing is ever sent automatically.",
+    "copyLogs": "Copy diagnostics",
+    "copiedLogs": "Copied",
+    "downloadLogs": "Download JSON",
+    "clearLogs": "Clear logs",
+    "clearedLogs": "Cleared"
   },
   "feedback": {
     "label": "Feedback",
@@ -207,7 +222,15 @@
     "responseTip": "How quickly applied gains follow the measurements: fast reacts sooner but transitions more abruptly; slow is smoother and less noticeable. Normal is the factory-tuned feel.",
     "responseFast": "Fast",
     "responseNormal": "Normal",
-    "responseSlow": "Slow"
+    "responseSlow": "Slow",
+    "monoMix": "Mono mix",
+    "monoMixTip": "Combine left and right channels into centered mono. Useful for single-channel recordings, one-ear listening, or accessibility.",
+    "monoOn": "ON",
+    "monoOff": "OFF",
+    "channelBalance": "Channel balance",
+    "channelBalanceTip": "Shift stereo balance toward Left or Right (double-click slider to center).",
+    "balanceCenter": "Center",
+    "balanceReset": "Center"
   },
   "analysis": {
     "truePeak": "True Peak",
@@ -256,7 +279,10 @@
     "disableSite": "Always exclude {host}",
     "reEnableSite": "Re-enable {host}",
     "allowSite": "Allow {host}",
-    "disallowSite": "Remove {host} from allowed sites"
+    "disallowSite": "Remove {host} from allowed sites",
+    "targetLabel": "Per-site target",
+    "targetExcluded": "Excluded (bypass)",
+    "targetDefault": "Global default"
   },
   "nightMode": {
     "label": "Night Mode",

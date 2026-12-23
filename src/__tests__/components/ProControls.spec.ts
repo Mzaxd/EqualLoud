@@ -46,10 +46,10 @@ describe('ProControls', () => {
     return mount(ProControls, { global: { plugins: [i18n] } })
   }
 
-  it('renders four sliders with the correct adjustable ranges', () => {
+  it('renders five sliders with the correct adjustable ranges', () => {
     const wrapper = mountComponent()
     const sliders = wrapper.findAll('input.slider')
-    expect(sliders).toHaveLength(4)
+    expect(sliders).toHaveLength(5)
     expect(sliders[0].attributes('min')).toBe('0')
     expect(sliders[0].attributes('max')).toBe('24')
     expect(sliders[1].attributes('min')).toBe('0')
@@ -60,6 +60,17 @@ describe('ProControls', () => {
     expect(sliders[3].attributes('min')).toBe('10')
     expect(sliders[3].attributes('max')).toBe('100')
     expect(sliders[3].attributes('step')).toBe('5')
+    expect(sliders[4].attributes('min')).toBe('-1')
+    expect(sliders[4].attributes('max')).toBe('1')
+    expect(sliders[4].attributes('step')).toBe('0.05')
+  })
+
+  it('toggles mono mix', async () => {
+    const wrapper = mountComponent()
+    const monoBtn = wrapper.find('.mono-btn')
+    expect(monoBtn.text()).toBe('OFF')
+    await monoBtn.trigger('click')
+    expect(mocks.setProSettings).toHaveBeenCalledWith({ monoMix: true })
   })
 
   it('renders the live values for all knobs incl. strength', () => {

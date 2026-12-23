@@ -101,6 +101,26 @@ export const REVIEW_NUDGE_MIN_TABS = 10
 // Normalisation strength + response speed (2.1 Pro settings)
 // ---------------------------------------------------------------------------
 
+/** Default mono-mix state (Pro panel, 3.1): false = preserve stereo. */
+export const DEFAULT_MONO_MIX = false
+
+/** Default L/R channel balance (Pro panel, 3.1): 0 = center. */
+export const DEFAULT_CHANNEL_BALANCE = 0
+
+/** Inclusive L/R channel balance bounds (−1 = full left, +1 = full right). */
+export const CHANNEL_BALANCE_MIN = -1
+export const CHANNEL_BALANCE_MAX = 1
+
+/**
+ * Clamp and round a channel balance value to 2 decimal places.
+ * Non-finite inputs fall back to {@link DEFAULT_CHANNEL_BALANCE}.
+ */
+export function normalizeChannelBalance(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_CHANNEL_BALANCE
+  const clamped = Math.min(CHANNEL_BALANCE_MAX, Math.max(CHANNEL_BALANCE_MIN, raw))
+  return Math.round(clamped * 100) / 100
+}
+
 /**
  * Inclusive slider range for the "normalisation strength" percentage. The
  * floor exists so the extension can never be dialed into a does-nothing

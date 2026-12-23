@@ -77,4 +77,14 @@ describe('sanitizeSiteRules & toggleSiteRuleList', () => {
     const removed = toggleSiteRuleList(added, 'music.163.com')
     expect(removed).toEqual([])
   })
+
+  it('keeps site balanced in blacklist mode when rule has an explicit targetLufs', () => {
+    const rules = [{ hostname: 'bilibili.com', targetLufs: -18 }, { hostname: 'spotify.com' }]
+    const custom = isSiteBalanced('https://www.bilibili.com/video/BV1', 'blacklist', rules)
+    expect(custom.allowed).toBe(true)
+    expect(custom.matchedRule?.targetLufs).toBe(-18)
+
+    const excluded = isSiteBalanced('https://open.spotify.com/', 'blacklist', rules)
+    expect(excluded.allowed).toBe(false)
+  })
 })

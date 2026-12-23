@@ -63,8 +63,10 @@ vi.mock('@/stores/tabs', () => {
   }
 })
 
-vi.mock('@/stores/settings', () => {
+vi.mock('@/stores/settings', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/stores/settings')>()
   return {
+    ...actual,
     useSettingsStore: () => ({
       locale: 'en',
       setLocale: vi.fn(),
@@ -124,13 +126,13 @@ describe('App', () => {
     expect(proPanel!.classes()).not.toContain('open')
   })
 
-  it('renders the language toggle button', () => {
+  it('does not render a language selector in the popup footer (moved to options)', () => {
     const wrapper = mount(App, {
       global: {
         plugins: [i18n],
       },
     })
-    expect(wrapper.find('.ghost').exists()).toBe(true)
+    expect(wrapper.find('select.lang-select').exists()).toBe(false)
   })
 
   it('renders only the version and GitHub link in the footer without EqualLoud', () => {

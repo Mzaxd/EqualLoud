@@ -19,7 +19,11 @@ import { useI18n } from 'vue-i18n'
 import {
   CEILING_MAX_DBTP,
   CEILING_MIN_DBTP,
+  CHANNEL_BALANCE_MAX,
+  CHANNEL_BALANCE_MIN,
+  DEFAULT_CHANNEL_BALANCE,
   DEFAULT_MAX_GAIN_DB,
+  DEFAULT_MONO_MIX,
   normalizeResponseSpeed,
   PRO_MAX_CUT_DB,
   STRENGTH_MAX_PCT,
@@ -94,6 +98,20 @@ const strength = useProSlider(
   () => tabsStore.settings.strengthPct,
   (v) => void tabsStore.setProSettings({ strengthPct: v }),
 )
+const channelBalance = useProSlider(
+  () => tabsStore.settings.channelBalance ?? DEFAULT_CHANNEL_BALANCE,
+  (v) => void tabsStore.setProSettings({ channelBalance: v }),
+)
+const monoMix = computed(() => tabsStore.settings.monoMix ?? DEFAULT_MONO_MIX)
+
+function toggleMonoMix(): void {
+  void tabsStore.setProSettings({ monoMix: !monoMix.value })
+}
+
+function resetChannelBalance(): void {
+  channelBalance.dragValue.value = 0
+  void tabsStore.setProSettings({ channelBalance: 0 })
+}
 
 // Reaction speed is a discrete choice — no drag contract, commit on tap.
 // NOTE: the label keys are camelCase because the _locales flattener requires
@@ -125,6 +143,11 @@ function fmtCeiling(v: number): string {
 }
 function fmtStrength(v: number): string {
   return `${v}%`
+}
+function fmtBalance(v: number): string {
+  if (Math.abs(v) < 0.01) return t('pro.balanceCenter')
+  const pct = Math.round(Math.abs(v) * 100)
+  return v < 0 ? `L ${pct}%` : `R ${pct}%`
 }
 </script>
 
@@ -256,6 +279,61 @@ function fmtStrength(v: number): string {
         </button>
       </div>
     </div>
+
+    <!-- Mono mixdown (accessibility & single-channel fix) -->
+    <div class="ctl">
+      <div class="row">
+        <span class="lab">
+          {{ t('pro.monoMix') }}
+          <InfoTip :tip="t('pro.monoMixTip')" />
+        </span>
+        <button
+          type="button"
+          class="mono-btn"
+          :class="{ on: monoMix }"
+          :aria-pressed="monoMix"
+          @click="toggleMonoMix"
+        >
+          {{ monoMix ? t('pro.monoOn') : t('pro.monoOff') }}
+        </button>
+      </div>
+    </div>
+
+    <!-- L/R channel balance -->
+    <div class="ctl">
+      <div class="row">
+        <span class="lab">
+          {{ t('pro.channelBalance') }}
+          <InfoTip :tip="t('pro.channelBalanceTip')" />
+        </span>
+        <span class="val-group">
+          <button
+            v-if="Math.abs(channelBalance.dragValue.value) >= 0.01"
+            type="button"
+            class="reset-link"
+            @click="resetChannelBalance"
+          >
+            {{ t('pro.balanceReset') }}
+          </button>
+          <span class="val">{{ fmtBalance(channelBalance.dragValue.value) }}</span>
+        </span>
+      </div>
+      <input
+        type="range"
+        class="slider"
+        :min="CHANNEL_BALANCE_MIN"
+        :max="CHANNEL_BALANCE_MAX"
+        step="0.05"
+        :value="channelBalance.dragValue.value"
+        :aria-label="t('pro.channelBalance')"
+        :aria-valuetext="fmtBalance(channelBalance.dragValue.value)"
+        @input="channelBalance.onInput"
+        @pointerdown="channelBalance.onGrab"
+        @pointerup="channelBalance.onRelease"
+        @pointercancel="channelBalance.onRelease"
+        @dblclick="resetChannelBalance"
+      />
+    </div>
   </div>
 </template>
 
@@ -385,5 +463,51 @@ function fmtStrength(v: number): string {
 .tier-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+.mono-btn {
+  font: 600 11px / 1 var(--font-mono);
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--hair);
+  border-radius: 0;
+  padding: 5px 12px;
+  cursor: pointer;
+  transition:
+    color 0.18s,
+    border-color 0.18s,
+    background 0.18s;
+}
+
+.mono-btn:hover {
+  color: var(--fg);
+  border-color: var(--honey-2);
+}
+
+.mono-btn.on {
+  color: var(--honey);
+  border-color: var(--honey);
+  background: var(--honey-soft);
+}
+
+.val-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.reset-link {
+  font: 500 11px / 1 var(--font-ui);
+  color: var(--muted);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.reset-link:hover {
+  color: var(--honey);
 }
 </style>

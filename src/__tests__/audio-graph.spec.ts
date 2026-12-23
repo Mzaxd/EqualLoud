@@ -4,6 +4,7 @@ import {
   canCreateContext,
   clampLimiter,
   isCorsTainted,
+  isDrmProtected,
   makeVolumeFallback,
 } from '@/content/audio-graph'
 
@@ -174,5 +175,18 @@ describe('isCorsTainted', () => {
         'https://www.zhihu.com/question/123',
       ),
     ).toBe(false)
+  })
+})
+
+describe('isDrmProtected', () => {
+  it('detects EME mediaKeys on the element', () => {
+    expect(isDrmProtected({ mediaKeys: {} }, 'https://example.com/video')).toBe(true)
+    expect(isDrmProtected({ mediaKeys: null }, 'https://example.com/video')).toBe(false)
+  })
+
+  it('detects known hardware-DRM streaming domains and subdomains', () => {
+    expect(isDrmProtected({}, 'https://www.netflix.com/watch/123')).toBe(true)
+    expect(isDrmProtected({}, 'https://www.disneyplus.com/video/abc')).toBe(true)
+    expect(isDrmProtected({}, 'https://www.bilibili.com/video/BV1')).toBe(false)
   })
 })

@@ -5,5 +5,306 @@
     "toggleGlobal": "전체 음량 균형 켜기/끄기",
     "toggleTab": "현재 탭 A/B 바이패스 전환",
     "toggleNightMode": "야간 모드 켜기/끄기"
+  },
+  "popup": {
+    "title": "EqualLoud",
+    "power": "음량 균형 켜기/끄기",
+    "playing": "재생 중",
+    "tabCount": "{count}개 탭",
+    "status": {
+      "balancing": "{count}개 탭 균형 조절 중",
+      "waiting": "오디오 대기 중…",
+      "disabled": "볼륨 균형이 꺼져 있습니다"
+    }
+  },
+  "footer": {
+    "brand": "EqualLoud",
+    "author": "github.com/mzaxd/EqualLoud",
+    "source": "GitHub에서 소스 보기"
+  },
+  "autobalance": {
+    "title": "목표 음량",
+    "target": "목표 LUFS",
+    "presets": {
+      "broadcast": "방송",
+      "streaming": "스트리밍",
+      "podcast": "팟캐스트",
+      "loud": "크게"
+    },
+    "tooltips": {
+      "targetVolume": "모든 탭이 수렴하는 목표 음량입니다. 높을수록 전체가 커집니다. -14 LUFS는 대부분 스트리밍 표준과 같습니다.",
+      "lufs": "LUFS(Loudness Units Full Scale)는 사람의 청각 특성에 맞춘 음량 표준(EBU R128)으로 단순 dB 피크보다 실제 체감 음량에 가깝습니다."
+    }
+  },
+  "limiter": {
+    "title": "출력 리미터",
+    "subtitle": "클리핑 방지 · 기본 켜짐",
+    "tooltip": {
+      "enable": "리미터 켜기",
+      "disable": "리미터 끄기"
+    },
+    "on": "켜짐",
+    "off": "꺼짐",
+    "ceiling": "임계값",
+    "ratio": "비율",
+    "attack": "어택",
+    "release": "릴리스",
+    "knee": "니",
+    "tooltips": {
+      "title": "각 탭 오디오 체인 끝단의 안전밸브입니다. 증폭된 소리가 0 dBFS를 넘어 찢어지는 클리핑 왜곡을 막아줍니다.",
+      "threshold": "리미터가 작동하기 시작하는 레벨입니다. 이보다 작은 소리는 그대로 통과합니다.",
+      "ratio": "임계값을 넘었을 때 눌러주는 강도입니다. 20:1은 20 dB 초과를 1 dB로 줄이는 사실상 브릭월 제한입니다.",
+      "attack": "피크에 반응하는 속도입니다. 빠름 = 드럼·파열음 등 트랜지언트 포착, 느림 = 자연스럽지만 일부 피크가 통과합니다.",
+      "release": "피크가 지나간 뒤 풀리는 속도입니다. 빠름 = 펀치감 있지만 펌핑 가능, 느림 = 부드럽지만 회복이 늦습니다.",
+      "knee": "임계값 부근의 전환 곡선입니다. 하드 = 급격한 압축(정확), 소프트 = 점진적 압축(자연스러움)."
+    },
+    "hints": {
+      "threshold": {
+        "conservative": "보수적 - 여유 공간 확보",
+        "balanced": "균형",
+        "aggressive": "공격적 - 최대 음량"
+      },
+      "ratio": {
+        "gentle": "부드러운 압축",
+        "standard": "표준 제한",
+        "brickwall": "브릭월 - 강한 제한"
+      },
+      "attack": {
+        "fast": "빠름 - 트랜지언트 포착",
+        "balanced": "균형",
+        "slow": "느림 - 더 자연스러움"
+      },
+      "release": {
+        "fast": "빠름 - 펀치감",
+        "balanced": "균형",
+        "slow": "느림 - 부드러움"
+      },
+      "knee": {
+        "hard": "하드 니 - 정확한 제한",
+        "soft": "소프트 니 - 더 부드러움",
+        "verySoft": "베리 소프트 - 완만한 압축"
+      }
+    }
+  },
+  "tabs": {
+    "empty": {
+      "title": "오디오 대기 중…",
+      "hint": "오디오가 재생되는 탭을 열면 자동으로 균형이 맞춰집니다"
+    },
+    "balance": {
+      "onHint": "균형: 켜짐 (클릭하여 A/B 비교)",
+      "offHint": "균형: 꺼짐",
+      "bypass": "바이패스",
+      "dash": "—"
+    },
+    "lock": {
+      "lockHint": "현재 게인 고정 (오디오 새로고침에 영향받지 않음)",
+      "unlockHint": "게인 고정됨 (클릭하여 자동 균형 재개)"
+    },
+    "status": {
+      "collecting": "분석 중…",
+      "ready": "균형 완료",
+      "drmBadge": "DRM",
+      "drmHint": "DRM 보호 스트림 — 감쇠 전용 폴백(증폭 불가). 팁: 대사가 작으면 플레이어에서 스테레오 오디오 트랙으로 전환해 보세요.",
+      "corsBadge": "CORS",
+      "corsHint": "사이트의 CORS 제한으로 볼륨 감쇠만 지원됩니다(증폭 불가)."
+    }
+  },
+  "settings": {
+    "title": "설정",
+    "expand": "설정",
+    "collapse": "설정 닫기"
+  },
+  "lufs": {
+    "collecting": "분석 중…"
+  },
+  "updateNotice": {
+    "text": "EqualLoud가 업데이트되었습니다. 재생 중인 탭을 새로고침하면 균형이 복구됩니다.",
+    "dismiss": "닫기"
+  },
+  "onboarding": {
+    "title": "EqualLoud",
+    "tagline": "탭마다 볼륨을 조절하던 번거로움을 끝내세요.",
+    "taglineSub": "무보정 스마트폰 촬영 영상, 시끄러운 광고, 작은 팟캐스트까지 100% 기기 내에서 자동으로 맞춥니다.",
+    "rail1": "실시간 A/B 데모",
+    "rail2": "개인정보 및 모드",
+    "rail3": "빠른 시작",
+    "step1Title": "음량 차이를 먼저 듣고, 한 번에 맞추세요",
+    "step1Body": "OFF 상태에서 두 클립을 재생해 원음 차이를 들어본 뒤, ON으로 전환해 −14 LUFS로 맞춰보세요.",
+    "step2Title": "100% 로컬 처리 · 텔레메트리 없음",
+    "step2Body": "모든 음량 계산은 브라우저의 로컬 Web Audio 샌드박스 안에서만 실행됩니다. 어떤 데이터도 전송하거나 추적하지 않습니다.",
+    "step3Title": "고정하고 바로 감상하세요",
+    "step3Body": "새 탭에서는 이미 자동 균형이 켜져 있습니다. 툴바에 고정하거나 아래에서 열린 탭을 새로고침하세요.",
+    "step3TipPin": "툴바 퍼즐 메뉴에서 EqualLoud를 고정하면 빠르게 접근할 수 있습니다.",
+    "step3TipReload": "이미 열려 있던 오디오 탭은 한 번 새로고침해야 적용됩니다.",
+    "step3TipKeys": "단축키: Alt+Shift+E (전환), Alt+Shift+B (탭 바이패스), Alt+Shift+N (야간 모드).",
+    "openOptions": "설정 열기",
+    "getStarted": "시작하기",
+    "next": "다음",
+    "nextPrivacy": "다음: 개인정보 및 모드 →",
+    "nextStart": "다음: 빠른 시작 →",
+    "back": "이전",
+    "goToStep": "{n}단계로 이동",
+    "privacyLink": "개인정보처리방침 보기",
+    "demoTitle": "① OFF로 두 클립의 차이 확인 → ② ON으로 −14 LUFS 맞추기",
+    "demoOn": "EqualLoud: 켜짐 (−14 LUFS)",
+    "demoOff": "EqualLoud: 꺼짐 (원본)",
+    "demoLoud": "시끄러운 광고 (−8.5 LUFS)",
+    "demoQuiet": "작은 팟캐스트 (−26.4 LUFS)",
+    "demoLoudOffHint": "클릭해 큰 피크 원음 확인",
+    "demoQuietOffHint": "클릭해 작은 목소리 확인",
+    "demoLoudOnHint": "목표 음량으로 부드럽게 낮춤",
+    "demoQuietOnHint": "True-Peak 보호와 함께 또렷하게 올림",
+    "demoRawGain": "원본 0.0 dB",
+    "trust1Kicker": "LOCAL WEB AUDIO",
+    "trust1Title": "실시간 온디바이스 DSP",
+    "trust1Desc": "K-가중 음량 측정과 게인 스무딩이 브라우저 샌드박스 내부에서만 동작합니다.",
+    "trust2Kicker": "ZERO TELEMETRY",
+    "trust2Title": "서버 없음 · 추적 없음",
+    "trust2Desc": "분석 도구도 광고 SDK도 없습니다. <all_urls> 권한은 각 사이트의 오디오에 자동 연결하는 데만 쓰입니다.",
+    "trust3Kicker": "MIT OPEN SOURCE",
+    "trust3Title": "검증 가능한 오픈소스",
+    "trust3Desc": "모든 내용은 github.com/mzaxd/EqualLoud에서 코드 단위로 직접 확인할 수 있습니다.",
+    "starterLabel": "시작 환경설정 선택 (언제든 변경 가능):",
+    "modeStreamTitle": "스트리밍 표준",
+    "modeStreamBadge": "−14 LUFS",
+    "modeStreamDesc": "YouTube·Spotify 기준에 맞춘 종일 표준 — 일반 영상과 팟캐스트에 적합합니다.",
+    "modeNightTitle": "스트리밍 + 야간 자동 스케줄",
+    "modeNightBadge": "22:00–07:00 · −18 LUFS",
+    "modeNightDesc": "밤에는 자동으로 −18 LUFS 빠른 모드로 전환하고 아침에 기존 프리셋을 복원합니다.",
+    "pinTitle": "툴바에 고정해 실시간 dB 게인을 확인하세요",
+    "pinDesc": "Chrome 오른쪽 상단 확장 프로그램(퍼즐) 아이콘을 눌러 EqualLoud를 고정하세요.",
+    "reloadTitle": "이미 열려 있는 영상이나 음악 탭이 있나요?",
+    "reloadDesc": "새 탭은 자동 적용됩니다. 기존 탭은 한 번만 새로고침하면 바로 연결됩니다.",
+    "reloadBtn": "열린 오디오 탭 새로고침",
+    "reloadDone": "✓ 열린 오디오 탭을 새로고침했습니다",
+    "key1Desc": "전체 균형 켜기/끄기",
+    "key2Desc": "현재 탭 A/B 바이패스",
+    "key3Desc": "야간 모드 켜기/끄기"
+  },
+  "options": {
+    "title": "EqualLoud · 설정",
+    "targetSection": "목표 음량",
+    "limiterSection": "출력 리미터",
+    "localeSection": "언어",
+    "applyHint": "변경 사항은 새 재생에 즉시 적용됩니다. 현재 탭을 다시 맞추려면 새로고침하세요.",
+    "reloadAll": "모든 오디오 탭 새로고침",
+    "reloaded": "새로고침됨",
+    "localeEn": "English",
+    "localeZh": "简体中文",
+    "diagnosticsTitle": "진단 로그",
+    "diagnosticsHint": "버그 신고용 100% 로컬 로그입니다. 어떠한 데이터도 자동 전송되지 않습니다.",
+    "copyLogs": "진단 로그 복사",
+    "copiedLogs": "복사됨",
+    "downloadLogs": "JSON 다운로드",
+    "clearLogs": "로그 지우기",
+    "clearedLogs": "지워짐"
+  },
+  "feedback": {
+    "label": "피드백",
+    "tooltip": "GitHub에 문제 또는 제안 보내기",
+    "reportTitle": "[Bug] ",
+    "reportBody": "## 발생한 문제\n\n<!-- 문제 상황과 기대했던 동작을 적어주세요. -->\n\n## 환경 정보\n\n- EqualLoud 버전: {version}\n- 브라우저: {browser}\n"
+  },
+  "pro": {
+    "label": "프로",
+    "toggle": "프로 모드 전환",
+    "controlsTitle": "프로 세부 조정",
+    "maxBoost": "최대 증폭",
+    "maxCut": "최대 감쇠",
+    "ceiling": "True-Peak 상한",
+    "maxBoostTip": "작은 소리를 목표치까지 끌어올리는 최대 한도입니다. 낮추면 원래의 자연스러운 크기에 가까워집니다.",
+    "maxCutTip": "큰 소리를 목표치까지 낮추는 최대 한도입니다. 낮추면 큰 소리가 과도하게 줄어들지 않습니다.",
+    "ceilingTip": "출력이 도달할 수 있는 최대 True-Peak 레벨입니다. 이를 넘으면 클리핑 방지를 위해 제한됩니다. 높이면 리미터 개입이 줄어 타격감이 살지만 여유가 줄고(0은 왜곡 위험), 낮추면 더 일찍 제한되어 소리가 작아지진 않지만 펀치감이 줄어듭니다. 기본값 -1은 EBU R128 표준입니다.",
+    "strength": "정규화 강도",
+    "strengthTip": "필요한 보정량 중 얼마나 적용할지 정합니다. 100%는 완전 균일화이며, 낮출수록 부드러워지지만 목표 음량에 완전히 닿진 않습니다. 증폭/감쇠 한도는 유지됩니다.",
+    "response": "반응 속도",
+    "responseTip": "측정 변화에 게인이 따라가는 속도입니다. 빠름 = 즉각 반응하지만 전환이 두드러짐, 느림 = 매끄럽고 덜 느껴짐. 표준은 기본 튜닝값입니다.",
+    "responseFast": "빠름",
+    "responseNormal": "표준",
+    "responseSlow": "느림",
+    "monoMix": "모노 믹스",
+    "monoMixTip": "좌우 채널을 중앙 모노로 합칩니다. 한쪽만 들리는 영상이나 한쪽 이어폰 사용 시 유용합니다.",
+    "monoOn": "켜짐",
+    "monoOff": "꺼짐",
+    "channelBalance": "좌우 밸런스",
+    "channelBalanceTip": "스테레오 밸런스를 왼쪽 또는 오른쪽으로 이동합니다(더블클릭 시 중앙 복귀).",
+    "balanceCenter": "중앙",
+    "balanceReset": "중앙"
+  },
+  "analysis": {
+    "truePeak": "True Peak",
+    "integrated": "통합 음량",
+    "lra": "음량 범위"
+  },
+  "preset": {
+    "group": "음량 프리셋",
+    "streaming": "스트리밍",
+    "broadcast": "방송",
+    "sources": {
+      "streaming": "−14 LUFS: Spotify, YouTube, TIDAL 정규화 목표.",
+      "broadcast": "−23 LUFS: EBU R128 방송 표준."
+    }
+  },
+  "presetEditor": {
+    "title": "프리셋 관리",
+    "namePlaceholder": "프리셋 이름",
+    "apply": "적용",
+    "edit": "프리셋 편집",
+    "delete": "삭제",
+    "confirmDelete": "삭제?",
+    "restore": "기본 프리셋 복원",
+    "active": "사용 중",
+    "empty": "프리셋이 없습니다 — 팝업의 ＋ 버튼으로 추가하세요.",
+    "addPreset": "프리셋 추가",
+    "defaultName": "프리셋 {n}",
+    "notePlaceholder": "메모 (? 말풍선에 표시)",
+    "noteEmpty": "메모 없음 — 톱니바퀴에서 추가할 수 있습니다."
+  },
+  "siteRules": {
+    "title": "사이트 규칙",
+    "modeLabel": "사이트 규칙 모드",
+    "modeBlacklist": "목록 제외 모든 사이트",
+    "modeWhitelist": "목록 사이트만 적용",
+    "blacklistHint": "아래 도메인을 제외한 모든 사이트에서 자동으로 작동합니다.",
+    "whitelistHint": "아래 도메인에서만 음량 균형을 적용하고 나머지 사이트는 건드리지 않습니다.",
+    "placeholder": "예: music.youtube.com 또는 spotify.com",
+    "add": "추가",
+    "remove": "제거",
+    "invalidDomain": "올바른 도메인 또는 http(s) URL을 입력하세요.",
+    "duplicateDomain": "이미 목록에 있는 도메인입니다.",
+    "emptyBlacklist": "제외된 사이트가 없습니다 — 모든 사이트에서 작동 중입니다.",
+    "emptyWhitelist": "허용된 사이트가 없습니다 — 위에서 도메인을 추가하세요.",
+    "siteDisabledBadge": "제외됨",
+    "disableSite": "{host} 항상 제외",
+    "reEnableSite": "{host} 다시 사용",
+    "allowSite": "{host} 허용",
+    "disallowSite": "{host} 허용 목록에서 제거",
+    "targetLabel": "사이트별 목표",
+    "targetExcluded": "제외(바이패스)",
+    "targetDefault": "기본값 따름"
+  },
+  "nightMode": {
+    "label": "야간 모드",
+    "tip": "시끄러운 광고와 폭발음을 누르고 작은 대사를 키워줍니다(−18 LUFS, 빠른 반응). 끄면 이전 설정으로 복원됩니다.",
+    "on": "−18 LUFS · 빠름",
+    "off": "꺼짐",
+    "autoOn": "자동 · −18 LUFS",
+    "autoOff": "꺼짐 · {start} 자동"
+  },
+  "nightSchedule": {
+    "title": "야간 모드 자동화",
+    "enableLabel": "지정 시간에 야간 모드 자동 켜기",
+    "enableHint": "설정한 시간대에 야간 모드를 자동으로 켜고 종료 후 이전 설정을 복원합니다. 수동 전환은 다음 경계 시간까지 유지됩니다.",
+    "start": "시작",
+    "end": "종료",
+    "shortcutHint": "단축키: Alt+Shift+N (chrome://extensions/shortcuts에서 변경 가능)",
+    "activeHint": "활성 시간대: {start} – {end}",
+    "overrideHint": "{until}까지 수동 설정 유지 중"
+  },
+  "reviewNudge": {
+    "text": "EqualLoud가 마음에 드시나요?",
+    "cta": "평가 또는 피드백 남기기",
+    "dismiss": "닫기"
   }
 }

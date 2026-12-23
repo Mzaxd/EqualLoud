@@ -10,7 +10,7 @@ import Presets from '@/components/Presets.vue'
 import ProControls from '@/components/ProControls.vue'
 import TabList from '@/components/TabList.vue'
 import UpdateNotice from '@/components/UpdateNotice.vue'
-import { useSettingsStore } from '@/stores/settings'
+import { normalizeLocaleCode, useSettingsStore } from '@/stores/settings'
 import { useTabsStore } from '@/stores/tabs'
 
 const version = __APP_VERSION__
@@ -42,14 +42,6 @@ function openFeedback(): void {
 }
 
 /**
- * Label shown on the language button: the locale you'll switch *to* on click.
- * Computed from the current locale so it always names the OTHER language — a
- * user reading English sees "中" (click for Chinese) and vice versa. Single
- * glyph, not the old "中 / EN" pair which was ambiguous in both locales.
- */
-const langLabel = computed(() => (locale.value === 'zh_CN' ? 'EN' : '中'))
-
-/**
  * Pluralised "N tab(s)" label for the popup header. Resolves the count here
  * rather than relying on vue-i18n's plural overload (whose composition-API
  * signature is awkward and version-sensitive). The English message carries a
@@ -64,13 +56,6 @@ const tabCountLabel = computed(() => {
   return (n === 1 ? raw.slice(0, sep) : raw.slice(sep + 1)).trim()
 })
 
-function toggleLocale(): void {
-  // Route through settings.setLocale so the choice is pinned (localeManuallySet
-  // = true) and the extension stops following the system language afterwards.
-  settings.setLocale(locale.value === 'zh_CN' ? 'en' : 'zh_CN')
-  locale.value = settings.locale
-}
-
 function openOptions(): void {
   if (typeof chrome !== 'undefined' && chrome.runtime?.openOptionsPage) {
     void chrome.runtime.openOptionsPage()
@@ -84,18 +69,17 @@ onMounted(() => {
   // the system language changed since the popup was last opened.
   if (!settings.localeManuallySet) {
     const sys = typeof navigator !== 'undefined' ? navigator.language : 'en'
-    const normalized = sys.toLowerCase().startsWith('zh') ? 'zh_CN' : 'en'
+    const normalized = normalizeLocaleCode(sys)
     locale.value = normalized
     settings.locale = normalized
   }
 })
 
 watch(
-  locale,
+  () => settings.locale,
   (val) => {
-    settings.locale = String(val)
+    locale.value = normalizeLocaleCode(val)
   },
-  { flush: 'post' },
 )
 
 onUnmounted(() => {
@@ -166,7 +150,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- Footer: privacy/version/GitHub on the left, language + pro + feedback + options on the right. -->
+    <!-- Footer: privacy/version/GitHub on the left, pro + feedback + options on the right. -->
     <footer class="foot">
       <span class="pri"
         ><a
@@ -185,7 +169,6 @@ onUnmounted(() => {
         · v{{ version }}</span
       >
       <div class="actions">
-        <button class="ghost" type="button" @click="toggleLocale">{{ langLabel }}</button>
         <button
           class="ghost"
           :class="{ active: professionalMode }"

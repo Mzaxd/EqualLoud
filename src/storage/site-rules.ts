@@ -144,7 +144,10 @@ export function isSiteBalanced(
     }
   }
 
-  const allowed = mode === 'blacklist' ? !matched : Boolean(matched)
+  // In blacklist mode, a rule without `targetLufs` excludes the site; a rule
+  // WITH an explicit `targetLufs` keeps the site balanced at that custom target.
+  const allowed =
+    mode === 'blacklist' ? !matched || matched.targetLufs !== undefined : Boolean(matched)
   return { allowed, hostname, matchedRule: matched }
 }
 

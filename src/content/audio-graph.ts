@@ -40,10 +40,16 @@
  *      jump. The autoplay warning disappears because creation happens in-gesture.
  */
 
-import { GAIN_ATTACK_TC, GAIN_RISE_RATE_DB_PER_S, GAIN_SMOOTH_TC } from '@/audio/config'
+import {
+  CHANNEL_BALANCE_MAX,
+  CHANNEL_BALANCE_MIN,
+  GAIN_ATTACK_TC,
+  GAIN_RISE_RATE_DB_PER_S,
+  GAIN_SMOOTH_TC,
+} from '@/audio/config'
 import { GainSlew } from '@/audio/gain-slew'
 import { dbToGain } from '@/audio/lufs'
-import type { LimiterSettings } from '@/messages/protocol'
+import type { FallbackReason, LimiterSettings } from '@/messages/protocol'
 import { createLogger } from '@/utils/logger'
 import limiterProcessorUrl from '@/worklets/limiter-processor?worker&url'
 import lufsProcessorUrl from '@/worklets/lufs-processor?worker&url'
@@ -90,6 +96,13 @@ export interface AudioGraphHandle {
    * worklet) and safe to call before the worklet has loaded.
    */
   resetLufs(): void
+  /** Configure mono mixdown and L/R stereo balance (3.1). */
+  setChannelProcessing(opts: { monoMix: boolean; balance: number }): void
+  /**
+   * Reason this handle degraded to volume-only fallback (`'drm'` or `'cors'`),
+   * or `null` when running full Web Audio (or pre-gesture non-degraded lazy).
+   */
+  getFallbackReason(): FallbackReason | null
   /** Tear everything down and release the element. */
   dispose(): void
 }
@@ -133,6 +146,36 @@ const takenSources = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>(
  * tainted; an explicit `crossOrigin="anonymous"|"use-credentials"` attribute
  * means the fetch goes through CORS and is fine too. Exported for tests.
  */
+const DRM_STREAMING_HOSTS = [
+  'netflix.com',
+  'disneyplus.com',
+  'hulu.com',
+  'max.com',
+  'primevideo.com',
+  'tv.apple.com',
+  'peacocktv.com',
+  'paramountplus.com',
+] as const
+
+/**
+ * Whether this media element is (or is likely) hardware-DRM / EME protected.
+ * Chrome silences `createMediaElementSource` on CDM-protected media often
+ * without throwing an error, so we check `el.mediaKeys` and known DRM
+ * streaming domains up front to keep them on attenuation-only fallback.
+ */
+export function isDrmProtected(
+  el: { mediaKeys?: unknown },
+  pageUrl: string = typeof location !== 'undefined' ? location.href : 'https://localhost/',
+): boolean {
+  if (el.mediaKeys != null) return true
+  try {
+    const host = new URL(pageUrl).hostname.toLowerCase()
+    return DRM_STREAMING_HOSTS.some((d) => host === d || host.endsWith(`.${d}`))
+  } catch {
+    return false
+  }
+}
+
 export function isCorsTainted(
   el: Pick<HTMLMediaElement, 'crossOrigin' | 'currentSrc' | 'src'>,
   pageUrl: string = typeof location !== 'undefined' ? location.href : 'https://localhost/',
@@ -351,10 +394,10 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
   if (attachedSources.has(el)) return null
 
   // Take-over eligibility check (before claiming): a cross-origin element
-  // without a crossOrigin attribute goes PERMANENTLY SILENT once routed through
-  // createMediaElementSource — the call succeeds, so nothing downstream can
-  // detect it. Such elements get an attenuation-only volume handle and are
-  // never queued for upgrade.
+  // without a crossOrigin attribute, or an EME/DRM-protected element, goes
+  // PERMANENTLY SILENT once routed through createMediaElementSource — the call
+  // often succeeds, so nothing downstream can detect it.
+  const drmProtected = isDrmProtected(el)
   const corsTainted = isCorsTainted(el)
 
   // Claim the element up front so any concurrent attach for the same element
@@ -386,6 +429,11 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
     return h
   }
 
+  if (drmProtected) {
+    log.debug('DRM/EME protected media detected; using volume-only fallback')
+    return withLifetime(makeVolumeFallback(el, 'drm'))
+  }
+
   // Already handshaken AND has a non-tainted source (or srcObject): build the
   // full chain right away, no lazy phase needed. Empty-src elements defer until
   // loadstart/loadedmetadata/play so we don't claim them before knowing if
@@ -399,23 +447,40 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
   // Swappable handle wrapper shared by lazy-gesture, CORS-upgrading, and
   // deferred-empty-src paths. `current` starts on volume fallback and swaps in
   // place to the full Web Audio chain once eligible and handshaken.
-  let current: AudioGraphHandle = makeVolumeFallback(el)
+  let current: AudioGraphHandle = makeVolumeFallback(el, corsTainted ? 'cors' : null)
   let disposed = false
+  let drmDetected = false
   const lufsCbs = new Set<(u: LufsUpdate) => void>()
 
   let lastGainDb: number | null = null
   let lastResponseScale: number | null = null
   let lastLimiter: LimiterSettings | null = null
+  let lastChannelProcessing: { monoMix: boolean; balance: number } | null = null
 
   let cancelCorsUpgrade: (() => void) | null = null
   let corsUpgradeStarted = false
   let removeDeferredSrcListeners: (() => void) | null = null
   let pendingEntry: PendingTakeover | null = null
 
+  const onEncrypted = () => {
+    if (disposed || drmDetected) return
+    drmDetected = true
+    cancelCorsUpgrade?.()
+    cancelCorsUpgrade = null
+    if (pendingEntry) {
+      pendingEntry.done = true
+      const pIdx = pending.indexOf(pendingEntry)
+      if (pIdx >= 0) pending.splice(pIdx, 1)
+      pendingEntry = null
+    }
+    log.debug('encrypted event fired; locking element to DRM volume-only fallback')
+  }
+  el.addEventListener('encrypted', onEncrypted)
+
   const swapToFull = (full: AudioGraphHandle): void => {
-    if (disposed) {
-      // Element was disposed before upgrade finished; tear down the chain we
-      // just built so its nodes don't leak.
+    if (disposed || drmDetected || isDrmProtected(el)) {
+      // Element was disposed or became DRM-protected before upgrade finished;
+      // tear down the chain we just built so its nodes don't leak.
       full.dispose()
       return
     }
@@ -425,6 +490,7 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
     current = full
     if (lastResponseScale !== null) full.setResponseScale(lastResponseScale)
     if (lastLimiter !== null) full.setLimiter(lastLimiter)
+    if (lastChannelProcessing !== null) full.setChannelProcessing(lastChannelProcessing)
     if (lastGainDb !== null) full.setGain(lastGainDb)
   }
 
@@ -484,6 +550,7 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
       if (!el.currentSrc && !el.src && !el.srcObject) return
       removeDeferredSrcListeners?.()
       removeDeferredSrcListeners = null
+      if (drmDetected || isDrmProtected(el)) return
       if (isCorsTainted(el)) {
         startCorsUpgrade()
       } else if (contextHandshaken && sharedCtx && sharedCtx.state !== 'closed') {
@@ -526,9 +593,18 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
     resetLufs() {
       current.resetLufs()
     },
+    setChannelProcessing(opts) {
+      lastChannelProcessing = { ...opts }
+      current.setChannelProcessing(opts)
+    },
+    getFallbackReason() {
+      if (drmDetected || isDrmProtected(el)) return 'drm'
+      return current.getFallbackReason()
+    },
     dispose() {
       if (disposed) return
       disposed = true
+      el.removeEventListener('encrypted', onEncrypted)
       removeDeferredSrcListeners?.()
       removeDeferredSrcListeners = null
       cancelCorsUpgrade?.()
@@ -596,6 +672,11 @@ function buildWebAudioHandle(
   }
 
   const gain = ctx.createGain()
+  const channelNode = ctx.createGain()
+  channelNode.channelCount = 2
+  channelNode.channelCountMode = 'max'
+  channelNode.channelInterpretation = 'speakers'
+  const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null
   const fallbackLimiter = ctx.createDynamicsCompressor()
   let currentLimiterSettings: LimiterSettings = { ...DEFAULT_LIMITER_OFF }
   applyLimiter(fallbackLimiter, ctx.currentTime, currentLimiterSettings)
@@ -620,7 +701,14 @@ function buildWebAudioHandle(
   // Playback chain: start synchronously with DynamicsCompressorNode fallback,
   // then seamlessly hot-swap to the 5 ms 4× True-Peak lookahead AudioWorklet.
   source.connect(gain)
-  gain.connect(fallbackLimiter)
+  gain.connect(channelNode)
+  const preLimiterNode: AudioNode = panner ?? channelNode
+  if (panner) {
+    channelNode.connect(panner)
+    panner.connect(fallbackLimiter)
+  } else {
+    channelNode.connect(fallbackLimiter)
+  }
   fallbackLimiter.connect(ctx.destination)
 
   let limiterWorklet: AudioWorkletNode | null = null
@@ -638,9 +726,9 @@ function buildWebAudioHandle(
         thresholdDb: currentLimiterSettings.thresholdDb,
         releaseMs: currentLimiterSettings.releaseMs,
       })
-      gain.connect(node)
+      preLimiterNode.connect(node)
       node.connect(ctx.destination)
-      gain.disconnect(fallbackLimiter)
+      preLimiterNode.disconnect(fallbackLimiter)
       fallbackLimiter.disconnect()
       limiterWorklet = node
     } catch (err) {
@@ -774,6 +862,24 @@ function buildWebAudioHandle(
         }
       }
     },
+    setChannelProcessing({ monoMix, balance }) {
+      if (ctx.state === 'closed') return
+      if (monoMix) {
+        channelNode.channelCount = 1
+        channelNode.channelCountMode = 'explicit'
+      } else {
+        channelNode.channelCount = 2
+        channelNode.channelCountMode = 'max'
+      }
+      channelNode.channelInterpretation = 'speakers'
+      if (panner && typeof balance === 'number' && Number.isFinite(balance)) {
+        const clamped = Math.min(CHANNEL_BALANCE_MAX, Math.max(CHANNEL_BALANCE_MIN, balance))
+        panner.pan.setTargetAtTime(clamped, ctx.currentTime, 0.02)
+      }
+    },
+    getFallbackReason() {
+      return null
+    },
     dispose() {
       disposed = true
       lufsCbs.clear()
@@ -791,6 +897,8 @@ function buildWebAudioHandle(
       try {
         source.disconnect()
         gain.disconnect()
+        channelNode.disconnect()
+        panner?.disconnect()
         fallbackLimiter.disconnect()
       } catch {
         /* ignore */
@@ -817,9 +925,10 @@ function upgradeTakeover(el: HTMLMediaElement): void {
   const entry = idx >= 0 ? pending[idx] : undefined
   if (idx >= 0) pending.splice(idx, 1)
 
-  // Re-check CORS taint right before building the Web Audio graph: an element
-  // attached while empty or same-origin may have since loaded a cross-origin
-  // src without `crossOrigin`.
+  // Re-check DRM & CORS taint right before building the Web Audio graph: an
+  // element attached while empty or same-origin may have since loaded a
+  // protected or cross-origin src without `crossOrigin`.
+  if (isDrmProtected(el)) return
   if (isCorsTainted(el)) {
     entry?.onCorsTainted?.()
     return
@@ -877,7 +986,10 @@ function applyLimiter(node: DynamicsCompressorNode, time: number, settings: Limi
 // Volume-only fallback (PRD §10.5)
 // ---------------------------------------------------------------------------
 
-export function makeVolumeFallback(el: HTMLMediaElement): AudioGraphHandle {
+export function makeVolumeFallback(
+  el: HTMLMediaElement,
+  reason: FallbackReason | null = null,
+): AudioGraphHandle {
   /**
    * The element's volume as the site/user had it, captured the first time we
    * actually attenuate. Restored on dispose and whenever gain returns to ≥0 dB
@@ -916,6 +1028,12 @@ export function makeVolumeFallback(el: HTMLMediaElement): AudioGraphHandle {
     },
     resetLufs() {
       /* no worklet to reset in fallback mode */
+    },
+    setChannelProcessing() {
+      /* no-op: volume fallback cannot alter channel routing */
+    },
+    getFallbackReason() {
+      return reason
     },
     dispose() {
       if (baseVolume !== null) el.volume = baseVolume

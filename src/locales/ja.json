@@ -5,5 +5,306 @@
     "toggleGlobal": "ラウドネス均一化のオン/オフを切り替え",
     "toggleTab": "現在のタブのバイパス（A/B比較）を切り替え",
     "toggleNightMode": "ナイトモードのオン/オフを切り替え"
+  },
+  "popup": {
+    "title": "EqualLoud",
+    "power": "ラウドネス均一化を切り替え",
+    "playing": "再生中",
+    "tabCount": "{count} 件のタブ",
+    "status": {
+      "balancing": "{count} 件のタブを均一化中",
+      "waiting": "音声を待機中…",
+      "disabled": "音量バランスはオフです"
+    }
+  },
+  "footer": {
+    "brand": "EqualLoud",
+    "author": "github.com/mzaxd/EqualLoud",
+    "source": "GitHub でソースを見る"
+  },
+  "autobalance": {
+    "title": "目標音量",
+    "target": "目標 LUFS",
+    "presets": {
+      "broadcast": "放送",
+      "streaming": "ストリーミング",
+      "podcast": "ポッドキャスト",
+      "loud": "ラウド"
+    },
+    "tooltips": {
+      "targetVolume": "すべてのタブが収束する目標ラウドネスです。高いほど全体が大きくなります。-14 LUFS は多くの配信サービスに準拠します。",
+      "lufs": "LUFS（Loudness Units Full Scale）は人間の聴覚特性に基づくラウドネス規格（EBU R128）で、単純な dB ピークより体感音量に近づきます。"
+    }
+  },
+  "limiter": {
+    "title": "出力リミッター",
+    "subtitle": "音割れ防止 · 既定でオン",
+    "tooltip": {
+      "enable": "リミッターを有効にする",
+      "disable": "リミッターを無効にする"
+    },
+    "on": "オン",
+    "off": "オフ",
+    "ceiling": "しきい値",
+    "ratio": "レシオ",
+    "attack": "アタック",
+    "release": "リリース",
+    "knee": "ニー",
+    "tooltips": {
+      "title": "各タブの音声チェーン末尾の安全弁です。増幅された音声が 0 dBFS を超えてクリップ歪みするのを防ぎます。",
+      "threshold": "リミッターが作動し始めるレベルです。これより小さい音はそのまま通過します。",
+      "ratio": "しきい値を超えた際の圧縮の強さです。20:1 は 20 dB 超過を 1 dB に抑える最大設定で、事実上のブリックウォール制限です。",
+      "attack": "ピークへの反応速度です。速い＝ドラムや破裂音などのトランジェントを捕捉、遅い＝自然ですが一部ピークが通ります。",
+      "release": "ピーク通過後にリミッターが戻る速度です。速い＝パンチ感があるがポンピングしやすい、遅い＝滑らかですが復帰が遅くなります。",
+      "knee": "しきい値付近の立ち上がり方です。ハード＝急激に圧縮（正確）、ソフト＝徐々に圧縮（自然）。"
+    },
+    "hints": {
+      "threshold": {
+        "conservative": "控えめ - 余裕を確保",
+        "balanced": "バランス",
+        "aggressive": "積極的 - 最大音量"
+      },
+      "ratio": {
+        "gentle": "穏やかな圧縮",
+        "standard": "標準リミット",
+        "brickwall": "ブリックウォール - 厳格制限"
+      },
+      "attack": {
+        "fast": "速い - トランジェント捕捉",
+        "balanced": "バランス",
+        "slow": "遅い - より自然"
+      },
+      "release": {
+        "fast": "速い - パンチ感",
+        "balanced": "バランス",
+        "slow": "遅い - 滑らか"
+      },
+      "knee": {
+        "hard": "ハードニー - 正確な制限",
+        "soft": "ソフトニー - 滑らか",
+        "verySoft": "ベリーソフト - 穏やかな圧縮"
+      }
+    }
+  },
+  "tabs": {
+    "empty": {
+      "title": "音声を待機中…",
+      "hint": "音声が再生されるタブを開くと自動で均一化されます"
+    },
+    "balance": {
+      "onHint": "バランス：オン（クリックで A/B 比較）",
+      "offHint": "バランス：オフ",
+      "bypass": "バイパス",
+      "dash": "—"
+    },
+    "lock": {
+      "lockHint": "現在のゲインを固定（音声再読み込みの影響を受けない）",
+      "unlockHint": "ゲイン固定中（クリックで自動バランス再開）"
+    },
+    "status": {
+      "collecting": "解析中…",
+      "ready": "均一化済み",
+      "drmBadge": "DRM",
+      "drmHint": "DRM 保護ストリーム — 減衰のみのフォールバック（増幅不可）。ヒント：セリフが小さい場合はプレーヤーでステレオ音声トラックへ切り替えてください。",
+      "corsBadge": "CORS",
+      "corsHint": "サイトの CORS 制限により音量減衰のみで動作中（増幅不可）。"
+    }
+  },
+  "settings": {
+    "title": "設定",
+    "expand": "設定",
+    "collapse": "設定を閉じる"
+  },
+  "lufs": {
+    "collecting": "解析中…"
+  },
+  "updateNotice": {
+    "text": "EqualLoud が更新されました。再生中のタブを再読み込みすると均一化が復帰します。",
+    "dismiss": "閉じる"
+  },
+  "onboarding": {
+    "title": "EqualLoud",
+    "tagline": "タブごとに音量つまみに手を伸ばす日々を終わらせよう。",
+    "taglineSub": "無調整のスマホ撮影動画、大音量の広告、小さな声のポッドキャストも、100% ローカル処理で均一化。",
+    "rail1": "A/B ライブデモ",
+    "rail2": "プライバシーと設定",
+    "rail3": "クイックスタート",
+    "step1Title": "音量差を聴いてから、ワンクリックで均一化",
+    "step1Body": "まず OFF のまま両方のクリップを再生して無調整音声の差を体感し、ON に切り替えて −14 LUFS へ揃えてみてください。",
+    "step2Title": "100% デバイス内処理 · テレメトリなし",
+    "step2Body": "すべてのラウドネス計測はブラウザのローカル Web Audio サンドボックス内で完結します。送信や追跡は一切行いません。",
+    "step3Title": "固定してすぐ使い始める",
+    "step3Body": "新しいタブではすでに均一化が有効です。ツールバーに固定するか、下のボタンから開いているタブを更新してください。",
+    "step3TipPin": "ツールバーのパズルアイコンから EqualLoud を固定するとすぐアクセスできます。",
+    "step3TipReload": "すでに開いている音声タブは 1 回更新すると適用されます。",
+    "step3TipKeys": "ショートカット：Alt+Shift+E（切替）、Alt+Shift+B（タブバイパス）、Alt+Shift+N（ナイトモード）。",
+    "openOptions": "設定を開く",
+    "getStarted": "使い始める",
+    "next": "次へ",
+    "nextPrivacy": "次へ：プライバシーとモード →",
+    "nextStart": "次へ：クイックスタート →",
+    "back": "戻る",
+    "goToStep": "ステップ {n} へ",
+    "privacyLink": "プライバシーポリシーを読む",
+    "demoTitle": "① OFF で両方を再生して差を確認 → ② ON にして −14 LUFS へ揃える",
+    "demoOn": "EqualLoud：ON（−14 LUFS）",
+    "demoOff": "EqualLoud：OFF（原音）",
+    "demoLoud": "大音量広告（−8.5 LUFS）",
+    "demoQuiet": "小声ポッドキャスト（−26.4 LUFS）",
+    "demoLoudOffHint": "クリックして原音の突発ピークを確認",
+    "demoQuietOffHint": "クリックして小さな音声を確認",
+    "demoLoudOnHint": "目標値まで滑らかに減衰済み",
+    "demoQuietOnHint": "True-Peak 保護付きで明瞭に持ち上げ済み",
+    "demoRawGain": "原音 0.0 dB",
+    "trust1Kicker": "LOCAL WEB AUDIO",
+    "trust1Title": "リアルタイム・ローカル DSP",
+    "trust1Desc": "K 特性ラウドネス計測とゲイン平滑化はすべてブラウザのサンドボックス内で実行されます。",
+    "trust2Kicker": "ZERO TELEMETRY",
+    "trust2Title": "サーバーなし・追跡なし",
+    "trust2Desc": "解析や広告 SDK は一切なし。<all_urls> 権限は各サイトのメディアへ自動接続するためだけに使われます。",
+    "trust3Kicker": "MIT OPEN SOURCE",
+    "trust3Title": "監査可能なオープンソース",
+    "trust3Desc": "すべての主張は github.com/mzaxd/EqualLoud でコード行単位で確認できます。",
+    "starterLabel": "初期プリセットを選択（いつでも変更可能）：",
+    "modeStreamTitle": "ストリーミング標準",
+    "modeStreamBadge": "−14 LUFS",
+    "modeStreamDesc": "YouTube や Spotify に合わせた終日標準。動画視聴やポッドキャストに最適です。",
+    "modeNightTitle": "ストリーミング + 夜間スケジュール",
+    "modeNightBadge": "22:00–07:00 · −18 LUFS",
+    "modeNightDesc": "夜間は自動で −18 LUFS 高速モードに切り替え、朝に元のプリセットへ戻します。",
+    "pinTitle": "ツールバーに固定してリアルタイムのゲインを確認",
+    "pinDesc": "Chrome 右上の拡張機能（パズル）アイコンをクリックし、EqualLoud をピン留めしてください。",
+    "reloadTitle": "すでに動画や音楽のタブを開いていますか？",
+    "reloadDesc": "新しいタブは自動で有効になります。既存のタブは 1 度だけ更新すると接続されます。",
+    "reloadBtn": "開いている音声タブを更新",
+    "reloadDone": "✓ 音声タブを更新しました",
+    "key1Desc": "全体の均一化を切り替え",
+    "key2Desc": "現在のタブを A/B バイパス",
+    "key3Desc": "ナイトモードを切り替え"
+  },
+  "options": {
+    "title": "EqualLoud · 設定",
+    "targetSection": "目標ラウドネス",
+    "limiterSection": "出力リミッター",
+    "localeSection": "言語",
+    "applyHint": "変更は新しい再生に即座に反映されます。再生中のタブを再均一化するにはタブを更新してください。",
+    "reloadAll": "すべての音声タブを更新",
+    "reloaded": "更新しました",
+    "localeEn": "English",
+    "localeZh": "简体中文",
+    "diagnosticsTitle": "診断ログ",
+    "diagnosticsHint": "不具合報告用のローカル記録バッファです。データが自動送信されることはありません。",
+    "copyLogs": "診断ログをコピー",
+    "copiedLogs": "コピーしました",
+    "downloadLogs": "JSON を保存",
+    "clearLogs": "ログを消去",
+    "clearedLogs": "消去しました"
+  },
+  "feedback": {
+    "label": "報告",
+    "tooltip": "GitHub で不具合や要望を報告",
+    "reportTitle": "[Bug] ",
+    "reportBody": "## 発生した問題\n\n<!-- 問題の内容と期待していた動作を記入してください。 -->\n\n## 環境情報\n\n- EqualLoud バージョン：{version}\n- ブラウザ：{browser}\n"
+  },
+  "pro": {
+    "label": "プロ",
+    "toggle": "プロモードを切り替え",
+    "controlsTitle": "プロ調整",
+    "maxBoost": "最大ブースト",
+    "maxCut": "最大カット",
+    "ceiling": "True-Peak 上限",
+    "maxBoostTip": "小さな音を目標値まで持ち上げる上限です。低くすると元の自然な音量感に近づきます。",
+    "maxCutTip": "大きな音を目標値まで下げる上限です。低くすると大きな音が抑えられすぎません。",
+    "ceilingTip": "出力の True-Peak 最大レベルです。これを超える信号は音割れ防止のため抑えられます。高くするとリミッター介入が減り迫力が残りますが余裕が減ります（0 は歪みの恐れ）。低くすると早めに制限され、音量は下がらずパンチ感が抑えられます。既定の -1 は EBU R128 準拠です。",
+    "strength": "ノーマライズ強度",
+    "strengthTip": "必要な補正をどれだけ適用するかを設定します。100% で完全均一化、低くすると穏やかになりますが目標値までは届きません。ブースト/カット上限は引き続き適用されます。",
+    "response": "反応速度",
+    "responseTip": "測定値に対してゲインが追従する速さです。速い＝素早く反応するが変化が目立つ、遅い＝滑らかで自然。標準は出荷時チューニングです。",
+    "responseFast": "速い",
+    "responseNormal": "標準",
+    "responseSlow": "遅い",
+    "monoMix": "モノラル統合",
+    "monoMixTip": "左右チャンネルを中央のモノラルに統合します。片側音声や片耳リスニングに便利です。",
+    "monoOn": "オン",
+    "monoOff": "オフ",
+    "channelBalance": "左右バランス",
+    "channelBalanceTip": "ステレオバランスを左右に調整します（ダブルクリックで中央に戻ります）。",
+    "balanceCenter": "中央",
+    "balanceReset": "中央へ"
+  },
+  "analysis": {
+    "truePeak": "True Peak",
+    "integrated": "統合ラウドネス",
+    "lra": "LRA"
+  },
+  "preset": {
+    "group": "ラウドネスプリセット",
+    "streaming": "配信",
+    "broadcast": "放送",
+    "sources": {
+      "streaming": "−14 LUFS：Spotify、YouTube、TIDAL の正規化目標。",
+      "broadcast": "−23 LUFS：EBU R128 放送規格。"
+    }
+  },
+  "presetEditor": {
+    "title": "プリセット管理",
+    "namePlaceholder": "プリセット名",
+    "apply": "適用",
+    "edit": "プリセットを編集",
+    "delete": "削除",
+    "confirmDelete": "削除しますか？",
+    "restore": "初期プリセットを復元",
+    "active": "使用中",
+    "empty": "プリセットがありません — ポップアップの ＋ から追加できます。",
+    "addPreset": "プリセットを追加",
+    "defaultName": "プリセット {n}",
+    "notePlaceholder": "メモ（? 吹き出しに表示）",
+    "noteEmpty": "メモなし — 歯車から追加できます。"
+  },
+  "siteRules": {
+    "title": "サイトルール",
+    "modeLabel": "サイトルールモード",
+    "modeBlacklist": "リスト以外すべてで有効",
+    "modeWhitelist": "リストのサイトのみで有効",
+    "blacklistHint": "下記のドメイン以外のすべてのサイトで自動的に動作します。",
+    "whitelistHint": "下記のドメインでのみ均一化し、それ以外のサイトは素通りします。",
+    "placeholder": "例：music.youtube.com または spotify.com",
+    "add": "追加",
+    "remove": "削除",
+    "invalidDomain": "有効なドメインまたは http(s) URL を入力してください。",
+    "duplicateDomain": "このドメインはすでに登録されています。",
+    "emptyBlacklist": "除外サイトはありません — すべてのサイトで有効です。",
+    "emptyWhitelist": "許可サイトがありません — 上からドメインを追加してください。",
+    "siteDisabledBadge": "除外中",
+    "disableSite": "{host} を常に除外",
+    "reEnableSite": "{host} を再有効化",
+    "allowSite": "{host} を許可",
+    "disallowSite": "{host} を許可リストから削除",
+    "targetLabel": "サイト別目標",
+    "targetExcluded": "除外（バイパス）",
+    "targetDefault": "全体設定に従う"
+  },
+  "nightMode": {
+    "label": "ナイトモード",
+    "tip": "大きな広告や爆発音を抑えつつ小さなセリフを持ち上げます（−18 LUFS・高速反応）。オフにすると元の設定に戻ります。",
+    "on": "−18 LUFS · 高速",
+    "off": "オフ",
+    "autoOn": "自動 · −18 LUFS",
+    "autoOff": "オフ · {start} 自動"
+  },
+  "nightSchedule": {
+    "title": "ナイトモード自動化",
+    "enableLabel": "指定時間帯にナイトモードを自動オン",
+    "enableHint": "設定した時間帯に自動でナイトモードを有効にし、終了後は元の設定へ戻します。手動切り替えは次の境界時刻まで優先されます。",
+    "start": "開始",
+    "end": "終了",
+    "shortcutHint": "ショートカット：Alt+Shift+N（chrome://extensions/shortcuts で変更可）",
+    "activeHint": "有効時間帯：{start} – {end}",
+    "overrideHint": "{until} まで手動設定を優先中"
+  },
+  "reviewNudge": {
+    "text": "EqualLoud はお役に立っていますか？",
+    "cta": "評価やフィードバックを送る",
+    "dismiss": "閉じる"
   }
 }

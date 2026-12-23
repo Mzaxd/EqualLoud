@@ -171,6 +171,7 @@ export class AdaptiveLoudnessController {
   }
 
   /** Reset internal estimator (call on `loadstart` / new clip on same tab). */
+  /** Full reset on navigation / new media programme. */
   reset(): void {
     this.programLufs = null
     this.lastUpdateMs = null
@@ -183,6 +184,22 @@ export class AdaptiveLoudnessController {
     this.lastHeadroomCapDb = null
   }
 
+  /**
+   * Soft reset on same-URL audio stream refresh (e.g. live-stream quality
+   * switch or ABR reload that resets worklet `blockCount` without changing the
+   * programme). Preserves `programLufs`, `attachedAtMs`, and `lastGainDb` so
+   * the controller neither blips to 0 dB nor re-enters the fast acquisition
+   * window on quiet BGM/pauses.
+   */
+  softReset(): void {
+    this.lastUpdateMs = null
+    this.freezeStartedMs = null
+    this.loudCutSinceMs = null
+    this.quietCutSinceMs = null
+    this.guardHoldCeilingDb = null
+    this.lastGuardUpdateMs = null
+  }
+
   /** Compute the next gain decision (dB) from the latest tab readings. */
   update(r: ControllerReading): number {
     const nowMs = r.nowMs
@@ -191,6 +208,13 @@ export class AdaptiveLoudnessController {
     const strength = r.strength ?? 1
 
     if (r.blockCount < MIN_BLOCKS_FOR_RELIABLE_LUFS || !Number.isFinite(r.shortTerm)) {
+      if (this.programLufs !== null) {
+        // Hold the prior gain across a brief same-URL stream refresh instead
+        // of blipping to 0 dB while the worklet refills its first block.
+        const held = Math.max(minGainDb, Math.min(maxGainDb, this.lastGainDb))
+        this.lastGainDb = held
+        return held
+      }
       this.lastGainDb = 0
       return 0
     }
@@ -338,8 +362,12 @@ export class AdaptiveLoudnessController {
     const raw = (r.targetLufs - this.programLufs) * strength
     let gain = Math.max(minGainDb, Math.min(maxGainDb, raw))
 
-    // Warm-up safety cap (preserves 2.0.1 startup overshoot safeguard)
-    if (gain > 0 && r.blockCount < WARMUP_FULL_TRUST_BLOCKS) {
+    // Warm-up safety cap (preserves 2.0.1 startup overshoot safeguard).
+    // Skip when we already have a warmed-up prior (e.g. after softReset on a
+    // same-URL quality switch) so a boosted stream doesn't dip transiently.
+    const inAcquireWindow =
+      this.attachedAtMs !== null && nowMs - this.attachedAtMs < this.tuning.acquireWindowMs
+    if (gain > 0 && r.blockCount < WARMUP_FULL_TRUST_BLOCKS && inAcquireWindow) {
       gain = Math.min(gain, WARMUP_BOOST_CAP_DB, maxGainDb)
     }
 

@@ -5,6 +5,32 @@ All notable changes to **EqualLoud** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] — 2026-12-23
+
+### Added
+- **Per-tab Gain Lock (Issue #7)** — Pin any playing tab's current gain directly in the popup (`TabList`), freezing adaptive tracking and keeping the locked gain across live-stream quality switches or audio refreshes while leaving other tabs unaffected.
+- **Mono Mixdown & L/R Channel Balance** — New Pro-panel and Options controls to collapse stereo/multi-channel audio to centered mono and adjust left/right balance (`−1` to `+1`).
+- **Per-site Target LUFS Overrides** — Configure custom target LUFS per domain in Site Rules, overriding the global target (while Night Mode still takes precedence when active).
+- **DRM / CORS Fallback Badges** — Surface explicit `DRM` and `CORS` status badges in `TabList` when a stream degrades to attenuation-only `element.volume` fallback instead of spinning on "Analyzing…".
+- **Full 6-language i18n bundles** — Complete translations across `en`, `zh_CN`, `ja`, `ko`, `de`, and `es`.
+
+### Fixed
+- **Same-URL audio refresh soft-reset** — Live-stream quality switches / ABR reloads that reset `blockCount` on the same URL now preserve `programLufs` and hold gain smoothly instead of cold-starting and boosting quiet BGM.
+
+## [3.0.0] — 2026-12-10
+
+### Added
+- **Redesigned 3-step interactive onboarding** with live A/B loudness demo, privacy commitment, and starter mode selection.
+- **Night Mode schedule automation** (`chrome.alarms` + manual override tracking) for automatic quiet-hours switching and morning restore.
+- **Cross-origin CORS upgrade** (`cors-upgrade.ts`) with no-preflight probing and seamless fallback, plus Bilibili seamless source-swap ghost-audio fix.
+- **6-language i18n parity** (`en`, `zh_CN`, `ja`, `ko`, `de`, `es`) and dual ZIP + CRX3 release packaging.
+
+## [2.3.0] — 2026-11-08
+
+### Added
+- **AdaptiveLoudnessController & 4× True-Peak Lookahead Limiter** AudioWorklet, gated by a 12-category perceptual benchmark (`eval/`).
+- **Night Mode overlay** (`Alt+Shift+N`), **per-site blacklist/whitelist rules**, `all_frames` + Shadow DOM media tracking, and global keyboard shortcuts (`Alt+Shift+E`, `Alt+Shift+B`).
+
 ## [2.2.0] — 2026-10-16
 
 ### Added

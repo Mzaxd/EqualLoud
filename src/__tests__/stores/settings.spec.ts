@@ -58,5 +58,20 @@ describe('useSettingsStore', () => {
       store.setLocale('ZH')
       expect(store.locale).toBe('zh_CN')
     })
+
+    it.each([
+      ['ja', 'ja'],
+      ['ja-JP', 'ja'],
+      ['ko', 'ko'],
+      ['ko-KR', 'ko'],
+      ['de', 'de'],
+      ['de-DE', 'de'],
+      ['es', 'es'],
+      ['es-419', 'es'],
+    ] as const)('normalizes %s to %s', (input, expected) => {
+      const store = useSettingsStore()
+      store.setLocale(input)
+      expect(store.locale).toBe(expected)
+    })
   })
 })

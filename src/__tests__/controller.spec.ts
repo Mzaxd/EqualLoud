@@ -452,4 +452,46 @@ describe('AdaptiveLoudnessController (v2.4)', () => {
     })
     expect(gSil2).toBeCloseTo(gSil1, 4)
   })
+
+  it('softReset preserves programLufs and holds gain across same-URL stream refreshes', () => {
+    const ctl = new AdaptiveLoudnessController(DEFAULT_CONTROLLER_FLAGS)
+    // Establish -18 LUFS livestream speech (+4 dB gain)
+    let gain = 0
+    for (let t = 500; t <= 3500; t += 100) {
+      gain = ctl.update({
+        nowMs: t,
+        shortTerm: -18,
+        momentary: -18,
+        blockCount: 30,
+        maxGainDb: 24,
+        targetLufs: -14,
+      })
+    }
+    expect(gain).toBeCloseTo(4, 1)
+
+    // Stream refreshes (e.g. background quality drop): softReset + blockCount resets to 0
+    ctl.softReset()
+    const duringRefresh = ctl.update({
+      nowMs: 3600,
+      shortTerm: -Infinity,
+      momentary: -Infinity,
+      blockCount: 0,
+      maxGainDb: 24,
+      targetLufs: -14,
+    })
+    // Must hold prior ~+4 dB gain instead of blipping to 0 dB
+    expect(duringRefresh).toBeCloseTo(gain, 2)
+
+    // Quiet BGM (-44 LUFS, below pauseAbsFloor) arrives right after refresh while host is AFK:
+    // Must stay frozen near +4 dB instead of cold-starting and boosting BGM to +24 dB!
+    const bgmAfterRefresh = ctl.update({
+      nowMs: 4200,
+      shortTerm: -44,
+      momentary: -44,
+      blockCount: 2,
+      maxGainDb: 24,
+      targetLufs: -14,
+    })
+    expect(bgmAfterRefresh).toBeCloseTo(gain, 1)
+  })
 })

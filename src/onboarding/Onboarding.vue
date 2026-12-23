@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { useSettingsStore } from '@/stores/settings'
+import { LOCALE_OPTIONS, useSettingsStore, type SupportedLocale } from '@/stores/settings'
 import { useTabsStore } from '@/stores/tabs'
 
 /**
@@ -80,12 +80,11 @@ function onKeydown(e: KeyboardEvent): void {
   else if (e.key === 'ArrowLeft' && step.value > 0) step.value--
 }
 
-function toggleLocale(): void {
-  settings.setLocale(locale.value === 'zh_CN' ? 'en' : 'zh_CN')
-  locale.value = settings.locale
+function selectLocale(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  settings.setLocale(value)
+  locale.value = settings.locale as SupportedLocale
 }
-
-const langLabel = computed(() => (locale.value === 'zh_CN' ? 'EN' : '中'))
 
 // --- Step 0: Interactive A/B local audio demo + live AnalyserNode meter -------
 type DemoClip = 'loud' | 'quiet' | null
@@ -379,13 +378,24 @@ onUnmounted(() => {
         </button>
       </nav>
 
-      <button class="lang" type="button" @click="toggleLocale">{{ langLabel }}</button>
+      <select
+        class="lang"
+        :value="locale"
+        :aria-label="t('options.localeSection')"
+        @change="selectLocale"
+      >
+        <option v-for="opt in LOCALE_OPTIONS" :key="opt.value" :value="opt.value">
+          {{ opt.label }}
+        </option>
+      </select>
     </header>
 
     <main class="onb-body">
       <div class="hero">
         <img class="hero-icon" src="/logo@128w.png" alt="" width="64" height="64" />
-        <h1 class="tag" :class="{ zh: locale === 'zh_CN' }">{{ t('onboarding.tagline') }}</h1>
+        <h1 class="tag" :class="{ zh: ['zh_CN', 'ja', 'ko'].includes(locale) }">
+          {{ t('onboarding.tagline') }}
+        </h1>
         <p class="tag-sub">{{ t('onboarding.taglineSub') }}</p>
       </div>
 
@@ -742,6 +752,11 @@ onUnmounted(() => {
 .lang:hover {
   color: var(--fg);
   border-color: var(--honey-2);
+}
+
+.lang option {
+  background: var(--surface);
+  color: var(--fg);
 }
 
 .onb-body {

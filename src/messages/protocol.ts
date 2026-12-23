@@ -32,6 +32,8 @@ export interface LogEntry {
   data?: unknown
 }
 
+export type FallbackReason = 'drm' | 'cors'
+
 export interface LufsReading {
   momentary: number
   shortTerm: number
@@ -96,6 +98,15 @@ export interface Settings {
    * override tracking). Absent on pre-schedule payloads; hydrated to defaults.
    */
   nightSchedule?: NightSchedule
+  /**
+   * Mono mixdown toggle (Pro panel, 3.1): when true, collapses stereo/multi-channel
+   * audio to centered mono before panning/limiting.
+   */
+  monoMix?: boolean
+  /**
+   * L/R channel balance (Pro panel, 3.1): −1 (full left) to +1 (full right), 0 = center.
+   */
+  channelBalance?: number
 }
 
 /** Scheduled Night Mode automation window. */
@@ -200,6 +211,18 @@ export interface TabState {
    * match or missing from whitelist). Distinct from temporary `balanceEnabled`.
    */
   siteDisabled?: boolean
+  /**
+   * Reason this tab degraded to attenuation-only `element.volume` fallback
+   * (`'drm'` for EME-protected media, `'cors'` for cross-origin tainted media).
+   */
+  fallbackReason?: FallbackReason
+  /**
+   * When set to a finite dB value, this tab's gain is pinned/locked to that
+   * exact level: the adaptive controller is skipped and same-tab audio
+   * refreshes (e.g. live-stream quality switches) keep the locked gain until
+   * unlocked by the user. Held in SW memory only (never persisted).
+   */
+  lockedGainDb?: number | null
 }
 
 // ---------------------------------------------------------------------------
@@ -219,6 +242,8 @@ export interface MediaAttachedMessage {
    * on first-ever attach (no gain applied yet) and from older content scripts.
    */
   appliedGainDb?: number
+  /** Fallback reason if element degraded to volume-only control. */
+  fallbackReason?: FallbackReason
 }
 
 export interface LufsReportMessage {
@@ -255,6 +280,8 @@ export interface LufsReportMessage {
    * also seeds the gain rather than resetting to 0 dB.
    */
   appliedGainDb?: number
+  /** Fallback reason if element degraded to volume-only control. */
+  fallbackReason?: FallbackReason
 }
 
 export interface TabUnloadMessage {
@@ -285,6 +312,10 @@ export interface SetConfigMessage {
    * never needs the tier table.
    */
   responseScale: number
+  /** Mono mixdown toggle (3.1). */
+  monoMix?: boolean
+  /** L/R channel balance in [-1, 1] (3.1). */
+  channelBalance?: number
 }
 
 export interface SetLimiterMessage {
@@ -360,6 +391,10 @@ export interface ToggleBalanceRequest {
   type: 'TOGGLE_BALANCE'
   tabId: number
 }
+export interface ToggleTabLockRequest {
+  type: 'TOGGLE_TAB_LOCK'
+  tabId: number
+}
 export interface SetLimiterRequest {
   type: 'SET_LIMITER_SETTINGS'
   settings: Partial<LimiterSettings>
@@ -370,6 +405,8 @@ export interface SetProSettingsRequest {
   maxCutDb?: number
   responseSpeed?: import('@/audio/config').ResponseSpeed
   strengthPct?: number
+  monoMix?: boolean
+  channelBalance?: number
 }
 export interface ApplyPresetRequest {
   type: 'APPLY_PRESET'
@@ -410,6 +447,7 @@ export type PopupToSwRequest =
   | SetTargetLufsRequest
   | SetEnabledRequest
   | ToggleBalanceRequest
+  | ToggleTabLockRequest
   | SetLimiterRequest
   | SetProSettingsRequest
   | ApplyPresetRequest

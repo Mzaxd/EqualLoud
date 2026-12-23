@@ -5,5 +5,306 @@
     "toggleGlobal": "Globale Lautstärkeanpassung umschalten",
     "toggleTab": "Bypass (A/B-Vergleich) für aktuellen Tab umschalten",
     "toggleNightMode": "Nachtmodus umschalten"
+  },
+  "popup": {
+    "title": "EqualLoud",
+    "power": "Lautstärkeausgleich umschalten",
+    "playing": "Wiedergabe",
+    "tabCount": "{count} Tab | {count} Tabs",
+    "status": {
+      "balancing": "{count} Tab(s) aktiv",
+      "waiting": "Warte auf Audio…",
+      "disabled": "Lautstärkeausgleich ist aus"
+    }
+  },
+  "footer": {
+    "brand": "EqualLoud",
+    "author": "github.com/mzaxd/EqualLoud",
+    "source": "Quellcode auf GitHub"
+  },
+  "autobalance": {
+    "title": "Ziellautstärke",
+    "target": "Ziel-LUFS",
+    "presets": {
+      "broadcast": "Broadcast",
+      "streaming": "Streaming",
+      "podcast": "Podcast",
+      "loud": "Laut"
+    },
+    "tooltips": {
+      "targetVolume": "Die Lautheit, auf die sich alle Tabs einpendeln. Höher = insgesamt lauter. -14 LUFS entspricht den meisten Streaming-Plattformen.",
+      "lufs": "LUFS (Loudness Units Full Scale) ist ein wahrnehmungsbasierter Lautheitsstandard (EBU R128), der dem menschlichen Hören besser entspricht als reine dB-Spitzen."
+    }
+  },
+  "limiter": {
+    "title": "Ausgangs-Limiter",
+    "subtitle": "Verhindert Clipping · standardmäßig an",
+    "tooltip": {
+      "enable": "Limiter aktivieren",
+      "disable": "Limiter deaktivieren"
+    },
+    "on": "AN",
+    "off": "AUS",
+    "ceiling": "Schwelle",
+    "ratio": "Ratio",
+    "attack": "Attack",
+    "release": "Release",
+    "knee": "Knee",
+    "tooltips": {
+      "title": "Ein Sicherheitsventil am Ende der Audiokette jedes Tabs. Verhindert hartes Clipping, wenn verstärktes Audio 0 dBFS überschreiten würde.",
+      "threshold": "Der Pegel, ab dem der Limiter eingreift. Alles Leisere passiert unverändert.",
+      "ratio": "Wie stark der Limiter oberhalb der Schwelle abregelt. 20:1 bedeutet 20 dB drüber werden zu 1 dB — faktisch eine Brickwall-Begrenzung.",
+      "attack": "Wie schnell der Limiter auf Spitzen reagiert. Schnell = fängt Transienten (Drums, Plosive); langsam = natürlicher, lässt aber Spitzen durch.",
+      "release": "Wie schnell der Limiter nach einer Spitze wieder öffnet. Schnell = druckvoll, kann aber pumpen; langsam = sanfter, erholt sich später.",
+      "knee": "Übergangsschärfe um die Schwelle. Hart = plötzliche Kompression (präzise); weich = sanft einsetzend (unauffälliger)."
+    },
+    "hints": {
+      "threshold": {
+        "conservative": "Konservativ - mehr Headroom",
+        "balanced": "Ausgewogen",
+        "aggressive": "Aggressiv - maximale Lautheit"
+      },
+      "ratio": {
+        "gentle": "Sanfte Kompression",
+        "standard": "Standard-Limiting",
+        "brickwall": "Brickwall - harte Begrenzung"
+      },
+      "attack": {
+        "fast": "Schnell - fängt Transienten",
+        "balanced": "Ausgewogen",
+        "slow": "Langsam - natürlicher"
+      },
+      "release": {
+        "fast": "Schnell - druckvoll",
+        "balanced": "Ausgewogen",
+        "slow": "Langsam - sanfter"
+      },
+      "knee": {
+        "hard": "Hard Knee - präzise",
+        "soft": "Soft Knee - sanfter",
+        "verySoft": "Very Soft - milde Kompression"
+      }
+    }
+  },
+  "tabs": {
+    "empty": {
+      "title": "Warte auf Audio…",
+      "hint": "Öffne einen Tab mit Audio — er wird automatisch angeglichen"
+    },
+    "balance": {
+      "onHint": "Ausgleich: AN (Klick für A/B)",
+      "offHint": "Ausgleich: AUS",
+      "bypass": "BYPASS",
+      "dash": "—"
+    },
+    "lock": {
+      "lockHint": "Aktuellen Pegel sperren (immun gegen Audio-Neuladen)",
+      "unlockHint": "Pegel gesperrt (Klick für automatischen Ausgleich)"
+    },
+    "status": {
+      "collecting": "Analysiere…",
+      "ready": "Angepasst",
+      "drmBadge": "DRM",
+      "drmHint": "DRM-geschützter Stream — nur Absenkung möglich (kein Boost). Tipp: Im Player auf eine Stereo-Tonspur wechseln, falls Dialoge zu leise sind.",
+      "corsBadge": "CORS",
+      "corsHint": "Cross-Origin-Audio durch Website eingeschränkt — nur Absenkung möglich."
+    }
+  },
+  "settings": {
+    "title": "Einstellungen",
+    "expand": "Einstellungen",
+    "collapse": "Einstellungen schließen"
+  },
+  "lufs": {
+    "collecting": "Analysiere…"
+  },
+  "updateNotice": {
+    "text": "EqualLoud wurde aktualisiert. Lade aktive Tabs neu, um den Ausgleich wiederherzustellen.",
+    "dismiss": "Schließen"
+  },
+  "onboarding": {
+    "title": "EqualLoud",
+    "tagline": "Schluss mit ständigem Lautstärkeregeln bei jedem Tab.",
+    "taglineSub": "Unbearbeitete Handy-Clips, laute Werbung und leise Podcasts — 100 % lokal im Browser angeglichen.",
+    "rail1": "Live A/B-Demo",
+    "rail2": "Datenschutz & Modus",
+    "rail3": "Schnellstart",
+    "step1Title": "Unterschied hören, mit einem Klick angleichen",
+    "step1Body": "Spiele beide Clips zuerst mit AUS ab, um den Lautheitsunterschied zu hören, und schalte dann auf AN (−14 LUFS).",
+    "step2Title": "100 % lokal · keine Telemetrie",
+    "step2Body": "Jede Lautheitsmessung läuft strikt in der lokalen Web-Audio-Sandbox deines Browsers. Nichts wird hochgeladen oder getrackt.",
+    "step3Title": "Anheften & loshören",
+    "step3Body": "In neuen Tabs ist der Ausgleich bereits aktiv. Hefte EqualLoud an die Symbolleiste oder lade offene Tabs neu.",
+    "step3TipPin": "Hefte EqualLoud über das Puzzle-Symbol in der Symbolleiste an.",
+    "step3TipReload": "Bereits geöffnete Audio-Tabs brauchen einen Reload.",
+    "step3TipKeys": "Tastenkürzel: Alt+Shift+E (An/Aus), Alt+Shift+B (Tab-Bypass), Alt+Shift+N (Nachtmodus).",
+    "openOptions": "Einstellungen öffnen",
+    "getStarted": "Jetzt starten",
+    "next": "Weiter",
+    "nextPrivacy": "Weiter: Datenschutz & Modus →",
+    "nextStart": "Weiter: Schnellstart →",
+    "back": "Zurück",
+    "goToStep": "Zu Schritt {n}",
+    "privacyLink": "Datenschutzerklärung lesen",
+    "demoTitle": "① Beide mit AUS abspielen → ② Auf AN stellen für −14 LUFS",
+    "demoOn": "EqualLoud: AN (−14 LUFS)",
+    "demoOff": "EqualLoud: AUS (Original)",
+    "demoLoud": "Laute Werbung (−8.5 LUFS)",
+    "demoQuiet": "Leiser Podcast (−26.4 LUFS)",
+    "demoLoudOffHint": "Klicken für laute Rohspitzen",
+    "demoQuietOffHint": "Klicken für leise Sprache",
+    "demoLoudOnHint": "Sanft auf Zielwert abgesenkt",
+    "demoQuietOnHint": "Klar angehoben mit True-Peak-Schutz",
+    "demoRawGain": "Roh 0.0 dB",
+    "trust1Kicker": "LOCAL WEB AUDIO",
+    "trust1Title": "Echtzeit-DSP auf dem Gerät",
+    "trust1Desc": "K-gewichtete Lautheitsmessung und Gain-Glättung laufen ausschließlich in der Browser-Sandbox.",
+    "trust2Kicker": "ZERO TELEMETRY",
+    "trust2Title": "Keine Server, kein Tracking",
+    "trust2Desc": "Keine Analytik, keine Werbe-SDKs. <all_urls> dient allein dem automatischen Zugriff auf Audio-Player.",
+    "trust3Kicker": "MIT OPEN SOURCE",
+    "trust3Title": "Überprüfbarer Open Source",
+    "trust3Desc": "Jede Aussage lässt sich Zeile für Zeile auf github.com/mzaxd/EqualLoud prüfen.",
+    "starterLabel": "Startprofil wählen (jederzeit änderbar):",
+    "modeStreamTitle": "Streaming-Standard",
+    "modeStreamBadge": "−14 LUFS",
+    "modeStreamDesc": "Passt ganztägig zu YouTube & Spotify — ideal für Videos und Podcasts.",
+    "modeNightTitle": "Streaming + Nacht-Zeitplan",
+    "modeNightBadge": "22:00–07:00 · −18 LUFS",
+    "modeNightDesc": "Wechselt nachts automatisch auf −18 LUFS (Schnell) und stellt morgens dein Preset wieder her.",
+    "pinTitle": "An Symbolleiste heften für Live-dB-Werte",
+    "pinDesc": "Klicke oben rechts in Chrome auf das Erweiterungen-Puzzle und hefte EqualLoud an.",
+    "reloadTitle": "Schon Video- oder Musik-Tabs offen?",
+    "reloadDesc": "Neue Tabs funktionieren automatisch; bereits offene Tabs benötigen einmaliges Neuladen.",
+    "reloadBtn": "Offene Audio-Tabs neu laden",
+    "reloadDone": "✓ Offene Audio-Tabs neu geladen",
+    "key1Desc": "Globalen Ausgleich umschalten",
+    "key2Desc": "A/B-Bypass für aktuellen Tab",
+    "key3Desc": "Nachtmodus umschalten"
+  },
+  "options": {
+    "title": "EqualLoud · Einstellungen",
+    "targetSection": "Ziellautheit",
+    "limiterSection": "Ausgangs-Limiter",
+    "localeSection": "Sprache",
+    "applyHint": "Änderungen gelten sofort für neue Wiedergaben. Tab neu laden, um laufendes Audio neu einzumessen.",
+    "reloadAll": "Alle Audio-Tabs neu laden",
+    "reloaded": "Neu geladen",
+    "localeEn": "English",
+    "localeZh": "简体中文",
+    "diagnosticsTitle": "Diagnose",
+    "diagnosticsHint": "100 % lokales Fehler- und Warnungsprotokoll für Bug-Reports — nichts wird automatisch gesendet.",
+    "copyLogs": "Diagnose kopieren",
+    "copiedLogs": "Kopiert",
+    "downloadLogs": "JSON herunterladen",
+    "clearLogs": "Logs leeren",
+    "clearedLogs": "Geleert"
+  },
+  "feedback": {
+    "label": "Feedback",
+    "tooltip": "Problem oder Vorschlag auf GitHub melden",
+    "reportTitle": "[Bug] ",
+    "reportBody": "## Was ist passiert\n\n<!-- Beschreibe das Problem und das erwartete Verhalten. -->\n\n## Kontext\n\n- EqualLoud-Version: {version}\n- Browser: {browser}\n"
+  },
+  "pro": {
+    "label": "Pro",
+    "toggle": "Pro-Modus umschalten",
+    "controlsTitle": "Pro-Feinabstimmung",
+    "maxBoost": "Max. Boost",
+    "maxCut": "Max. Cut",
+    "ceiling": "True-Peak-Limit",
+    "maxBoostTip": "Wie weit leise Inhalte zum Ziel angehoben werden dürfen. Niedrigere Werte belassen leise Quellen natürlicher.",
+    "maxCutTip": "Wie weit laute Inhalte zum Ziel abgesenkt werden dürfen. Niedrigere Werte belassen laute Quellen dynamischer.",
+    "ceilingTip": "Maximaler True-Peak-Pegel am Ausgang — alles darüber wird gegen Clipping begrenzt. Höher: weniger Eingriff, mehr Punch, aber geringere Reserve (0 riskiert Verzerrung). Niedriger: Limiter greift früher, flacht Punch ab — klingt nicht leiser. Standard -1 entspricht EBU R128.",
+    "strength": "Normalisierungsstärke",
+    "strengthTip": "Anteil der nötigen Korrektur, der angewendet wird. 100 % = voller Ausgleich; niedriger ist sanfter, erreicht aber das Ziel nicht ganz. Boost/Cut-Limits gelten weiter.",
+    "response": "Reaktionszeit",
+    "responseTip": "Wie schnell der Gain den Messwerten folgt: Schnell reagiert rascher, aber abrupt; Langsam ist sanfter. Normal ist werkseitig abgestimmt.",
+    "responseFast": "Schnell",
+    "responseNormal": "Normal",
+    "responseSlow": "Langsam",
+    "monoMix": "Mono-Mix",
+    "monoMixTip": "Mischt linken und rechten Kanal zu zentriertem Mono. Praktisch bei einseitigem Ton oder einohrigem Hören.",
+    "monoOn": "AN",
+    "monoOff": "AUS",
+    "channelBalance": "Kanalbalance",
+    "channelBalanceTip": "Verschiebt die Stereobalance nach links oder rechts (Doppelklick zum Zentrieren).",
+    "balanceCenter": "Mitte",
+    "balanceReset": "Mitte"
+  },
+  "analysis": {
+    "truePeak": "True Peak",
+    "integrated": "Integriert",
+    "lra": "LRA"
+  },
+  "preset": {
+    "group": "Lautheits-Presets",
+    "streaming": "Streaming",
+    "broadcast": "Broadcast",
+    "sources": {
+      "streaming": "−14 LUFS: Spotify-, YouTube- und TIDAL-Zielwert.",
+      "broadcast": "−23 LUFS: EBU-R128-Rundfunkstandard."
+    }
+  },
+  "presetEditor": {
+    "title": "Preset-Verwaltung",
+    "namePlaceholder": "Preset-Name",
+    "apply": "Anwenden",
+    "edit": "Preset bearbeiten",
+    "delete": "Löschen",
+    "confirmDelete": "Löschen?",
+    "restore": "Standard-Presets wiederherstellen",
+    "active": "Aktiv",
+    "empty": "Noch keine Presets — über ＋ im Popup hinzufügen.",
+    "addPreset": "Preset hinzufügen",
+    "defaultName": "Preset {n}",
+    "notePlaceholder": "Notiz (erscheint in der ?-Blase)",
+    "noteEmpty": "Keine Notiz — über das Zahnrad hinzufügen."
+  },
+  "siteRules": {
+    "title": "Website-Regeln",
+    "modeLabel": "Regelmodus",
+    "modeBlacklist": "Alle Websites außer Liste",
+    "modeWhitelist": "Nur gelistete Websites",
+    "blacklistHint": "EqualLoud läuft automatisch überall außer auf den folgenden Domains.",
+    "whitelistHint": "EqualLoud gleicht nur auf den folgenden Domains aus; alle anderen bleiben unangetastet.",
+    "placeholder": "z. B. music.youtube.com oder spotify.com",
+    "add": "Hinzufügen",
+    "remove": "Entfernen",
+    "invalidDomain": "Gültige Domain oder http(s)-URL eingeben.",
+    "duplicateDomain": "Diese Domain steht bereits in der Liste.",
+    "emptyBlacklist": "Keine ausgeschlossenen Websites — überall aktiv.",
+    "emptyWhitelist": "Keine erlaubten Websites — oben Domain hinzufügen.",
+    "siteDisabledBadge": "AUS",
+    "disableSite": "{host} immer ausschließen",
+    "reEnableSite": "{host} wieder aktivieren",
+    "allowSite": "{host} erlauben",
+    "disallowSite": "{host} aus Erlaubt-Liste entfernen",
+    "targetLabel": "Ziel pro Website",
+    "targetExcluded": "Ausgeschlossen (Bypass)",
+    "targetDefault": "Globaler Standard"
+  },
+  "nightMode": {
+    "label": "Nachtmodus",
+    "tip": "Zähmt laute Werbung und Explosionen und hebt leise Dialoge an (−18 LUFS, schnelle Reaktion). Ausschalten stellt vorherige Werte wieder her.",
+    "on": "−18 LUFS · Schnell",
+    "off": "AUS",
+    "autoOn": "Auto · −18 LUFS",
+    "autoOff": "AUS · Auto {start}"
+  },
+  "nightSchedule": {
+    "title": "Nachtmodus-Automatik",
+    "enableLabel": "Nachtmodus automatisch planen",
+    "enableHint": "Aktiviert den Nachtmodus im gewählten Zeitraum und stellt danach die vorherigen Einstellungen wieder her. Manuelle Umschaltung gilt bis zum nächsten Wechsel.",
+    "start": "Beginn",
+    "end": "Ende",
+    "shortcutHint": "Tastenkürzel: Alt+Shift+N (anpassbar unter chrome://extensions/shortcuts)",
+    "activeHint": "Aktives Zeitfenster: {start} – {end}",
+    "overrideHint": "Manuell überschrieben bis {until}"
+  },
+  "reviewNudge": {
+    "text": "Gefällt dir EqualLoud?",
+    "cta": "Bewerten oder Feedback geben",
+    "dismiss": "Schließen"
   }
 }

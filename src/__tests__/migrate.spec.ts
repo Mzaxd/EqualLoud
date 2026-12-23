@@ -21,6 +21,8 @@ const DEFAULT_SETTINGS: Settings = {
   responseSpeed: 'normal',
   strengthPct: 100,
   nightMode: false,
+  monoMix: false,
+  channelBalance: 0,
 }
 
 describe('migratePayload', () => {

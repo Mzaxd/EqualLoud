@@ -21,10 +21,12 @@
 import {
   DEFAULT_LIMITER_SETTINGS,
   DEFAULT_MAX_GAIN_DB,
+  DEFAULT_MONO_MIX,
   FACTORY_PRESETS,
   isResponseSpeed,
   MAX_TARGET_LUFS,
   MIN_TARGET_LUFS,
+  normalizeChannelBalance,
   PRO_MAX_CUT_DB,
   STRENGTH_MAX_PCT,
   STRENGTH_MIN_PCT,
@@ -292,6 +294,10 @@ export function hydratePayload(
 ): MigratedPayload {
   const migrated = migratePayload(input ?? {})
   const mergedSettings: Settings = { ...defaultSettings, ...(migrated.settings ?? {}) }
+  if (typeof mergedSettings.monoMix !== 'boolean') {
+    mergedSettings.monoMix = DEFAULT_MONO_MIX
+  }
+  mergedSettings.channelBalance = normalizeChannelBalance(mergedSettings.channelBalance)
   if (mergedSettings.nightSchedule !== undefined) {
     mergedSettings.nightSchedule = sanitizeNightSchedule(mergedSettings.nightSchedule)
   }

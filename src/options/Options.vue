@@ -8,7 +8,7 @@ import { useDebouncedCallback } from '@/composables/useDebouncedRef'
 import NightSchedule from '@/options/NightSchedule.vue'
 import PresetManager from '@/options/PresetManager.vue'
 import SiteRules from '@/options/SiteRules.vue'
-import { useSettingsStore } from '@/stores/settings'
+import { LOCALE_OPTIONS, useSettingsStore, type SupportedLocale } from '@/stores/settings'
 import { useTabsStore } from '@/stores/tabs'
 
 /**
@@ -62,15 +62,10 @@ function handleThumbRelease(): void {
 }
 
 // --- locale -----------------------------------------------------------------
-const localeOptions = [
-  { value: 'en', label: computed(() => t('options.localeEn')) },
-  { value: 'zh_CN', label: computed(() => t('options.localeZh')) },
-] as const
-
 function pickLocale(value: string): void {
   // Route through setLocale so the manual choice is pinned.
   settings.setLocale(value)
-  locale.value = settings.locale as 'en' | 'zh_CN'
+  locale.value = settings.locale as SupportedLocale
 }
 
 // --- reload-all convenience -------------------------------------------------
@@ -94,6 +89,66 @@ async function reloadAllAudioTabs(): Promise<void> {
     }, 2000)
   } catch {
     reloadState.value = 'idle'
+  }
+}
+
+// --- diagnostics export -----------------------------------------------------
+const diagState = ref<'idle' | 'copied' | 'cleared'>('idle')
+
+async function buildDiagnosticsJson(): Promise<string> {
+  const resp = (await chrome.runtime.sendMessage({ type: 'GET_LOGS' })) as {
+    entries?: unknown[]
+  }
+  const manifest = chrome.runtime.getManifest?.()
+  return JSON.stringify(
+    {
+      version: manifest?.version ?? 'unknown',
+      exportedAt: new Date().toISOString(),
+      userAgent: navigator.userAgent,
+      entries: resp?.entries ?? [],
+    },
+    null,
+    2,
+  )
+}
+
+async function copyDiagnostics(): Promise<void> {
+  try {
+    const json = await buildDiagnosticsJson()
+    await navigator.clipboard.writeText(json)
+    diagState.value = 'copied'
+    setTimeout(() => {
+      diagState.value = 'idle'
+    }, 2000)
+  } catch {
+    /* ignore clipboard restrictions */
+  }
+}
+
+async function downloadDiagnostics(): Promise<void> {
+  try {
+    const json = await buildDiagnosticsJson()
+    const blob = new Blob([json], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `equalloud-diagnostics-${Date.now()}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch {
+    /* ignore */
+  }
+}
+
+async function clearDiagnostics(): Promise<void> {
+  try {
+    await chrome.runtime.sendMessage({ type: 'CLEAR_LOGS' })
+    diagState.value = 'cleared'
+    setTimeout(() => {
+      diagState.value = 'idle'
+    }, 2000)
+  } catch {
+    /* ignore */
   }
 }
 
@@ -167,7 +222,7 @@ onUnmounted(() => {
         <h2 class="card-title">{{ t('options.localeSection') }}</h2>
         <div class="locale-row">
           <button
-            v-for="opt in localeOptions"
+            v-for="opt in LOCALE_OPTIONS"
             :key="opt.value"
             type="button"
             class="locale-btn"
@@ -175,7 +230,7 @@ onUnmounted(() => {
             :aria-pressed="locale === opt.value"
             @click="pickLocale(opt.value)"
           >
-            {{ opt.label.value }}
+            {{ opt.label }}
           </button>
         </div>
       </section>
@@ -192,6 +247,23 @@ onUnmounted(() => {
         >
           {{ reloadState === 'done' ? t('options.reloaded') : t('options.reloadAll') }}
         </button>
+      </section>
+
+      <!-- Diagnostics -->
+      <section class="card">
+        <h2 class="card-title">{{ t('options.diagnosticsTitle') }}</h2>
+        <p class="hint">{{ t('options.diagnosticsHint') }}</p>
+        <div class="diag-row">
+          <button class="reload-btn" type="button" @click="copyDiagnostics">
+            {{ diagState === 'copied' ? t('options.copiedLogs') : t('options.copyLogs') }}
+          </button>
+          <button class="reload-btn" type="button" @click="downloadDiagnostics">
+            {{ t('options.downloadLogs') }}
+          </button>
+          <button class="reload-btn" type="button" @click="clearDiagnostics">
+            {{ diagState === 'cleared' ? t('options.clearedLogs') : t('options.clearLogs') }}
+          </button>
+        </div>
       </section>
     </main>
   </div>
@@ -313,6 +385,7 @@ onUnmounted(() => {
 
 .locale-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -367,5 +440,11 @@ onUnmounted(() => {
 .reload-btn:disabled {
   opacity: 0.5;
   cursor: wait;
+}
+
+.diag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 </style>

@@ -7,8 +7,14 @@
  * service worker ~10 Hz, and apply the gain decisions the SW sends back.
  */
 
-import { BOOST_REPORT_HZ, BOOST_REPORT_MS, LUFS_REPORT_HZ } from '@/audio/config'
-import type { SwToContentMessage } from '@/messages/protocol'
+import {
+  BOOST_REPORT_HZ,
+  BOOST_REPORT_MS,
+  DEFAULT_CHANNEL_BALANCE,
+  DEFAULT_MONO_MIX,
+  LUFS_REPORT_HZ,
+} from '@/audio/config'
+import type { FallbackReason, SwToContentMessage } from '@/messages/protocol'
 
 import { attachAudioGraph, ensureContextAndUpgrade } from './audio-graph'
 import { MediaManager, queryAllMediaElements } from './media-manager'
@@ -98,8 +104,15 @@ function startEqualLoud(): void {
    * the next heartbeat re-balances it. 0 (unity) until the first decision.
    */
   let lastAppliedGainDb = 0
+  let lastMonoMix = DEFAULT_MONO_MIX
+  let lastChannelBalance = DEFAULT_CHANNEL_BALANCE
   let hasPrimary = false
   let unsubLufs: (() => void) | null = null
+  const getPrimaryFallbackReason = (): FallbackReason | undefined => {
+    const primary = manager.getPrimary()
+    if (!primary) return undefined
+    return manager.getHandleFor(primary)?.getFallbackReason() ?? undefined
+  }
   /**
    * Epoch ms when the current primary attached. Used to run a faster LUFS
    * heartbeat during the first {@link BOOST_REPORT_MS} so the SW sees the first
@@ -151,6 +164,7 @@ function startEqualLoud(): void {
       truePeakDb: lastTruePeakDb,
       lra: lastLra,
       appliedGainDb: lastAppliedGainDb,
+      fallbackReason: getPrimaryFallbackReason(),
     })
     scheduleReport()
   }
@@ -165,6 +179,7 @@ function startEqualLoud(): void {
       primaryAttachedAt = Date.now()
       const handle = manager.getHandleFor(primary)
       if (handle) {
+        handle.setChannelProcessing({ monoMix: lastMonoMix, balance: lastChannelBalance })
         // Reset all cached measurements — the new primary is a different source
         // so the previous primary's integrated/LRA/true-peak are meaningless.
         lastShortTerm = -Infinity
@@ -188,6 +203,7 @@ function startEqualLoud(): void {
         title: document.title,
         url: location.href,
         appliedGainDb: lastAppliedGainDb,
+        fallbackReason: handle?.getFallbackReason() ?? undefined,
       })
       ensureHeartbeatRunning()
     }
@@ -211,6 +227,13 @@ function startEqualLoud(): void {
         if (typeof msg.responseScale === 'number' && Number.isFinite(msg.responseScale)) {
           for (const h of manager.getHandles()) h.setResponseScale(msg.responseScale)
         }
+        if (typeof msg.monoMix === 'boolean') lastMonoMix = msg.monoMix
+        if (typeof msg.channelBalance === 'number' && Number.isFinite(msg.channelBalance)) {
+          lastChannelBalance = msg.channelBalance
+        }
+        for (const h of manager.getHandles()) {
+          h.setChannelProcessing({ monoMix: lastMonoMix, balance: lastChannelBalance })
+        }
         break
       case 'SET_LIMITER':
         for (const h of manager.getHandles()) h.setLimiter(msg.settings)
@@ -224,6 +247,7 @@ function startEqualLoud(): void {
           title: document.title,
           url: location.href,
           appliedGainDb: lastAppliedGainDb,
+          fallbackReason: getPrimaryFallbackReason(),
         })
         break
     }

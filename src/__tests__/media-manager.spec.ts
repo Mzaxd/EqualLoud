@@ -190,6 +190,8 @@ describe('queryAllMediaElements (Shadow DOM discovery)', () => {
       setResponseScale: vi.fn(),
       setLimiter: vi.fn(),
       onLufs: () => () => {},
+      setChannelProcessing: vi.fn(),
+      getFallbackReason: () => null,
       resetLufs,
       dispose,
     }))
@@ -249,6 +251,8 @@ describe('MediaManager (Document Picture-in-Picture)', () => {
       setResponseScale: vi.fn(),
       setLimiter: vi.fn(),
       onLufs: () => () => {},
+      setChannelProcessing: vi.fn(),
+      getFallbackReason: () => null,
       resetLufs,
       dispose,
     }))
@@ -322,6 +326,8 @@ describe('MediaManager (Document Picture-in-Picture)', () => {
       setResponseScale: vi.fn(),
       setLimiter: vi.fn(),
       onLufs: () => () => {},
+      setChannelProcessing: vi.fn(),
+      getFallbackReason: () => null,
       resetLufs: vi.fn(),
       dispose,
     }))
@@ -367,6 +373,8 @@ describe('MediaManager (Document Picture-in-Picture)', () => {
       setResponseScale: vi.fn(),
       setLimiter: vi.fn(),
       onLufs: () => () => {},
+      setChannelProcessing: vi.fn(),
+      getFallbackReason: () => null,
       resetLufs: vi.fn(),
       dispose: vi.fn(),
     }))
@@ -430,6 +438,8 @@ describe('MediaManager (Document Picture-in-Picture)', () => {
           setResponseScale: vi.fn(),
           setLimiter: vi.fn(),
           onLufs: () => () => {},
+          setChannelProcessing: vi.fn(),
+          getFallbackReason: () => null,
           resetLufs: vi.fn(),
           dispose,
         }
@@ -488,6 +498,8 @@ describe('MediaManager (Document Picture-in-Picture)', () => {
           setResponseScale: vi.fn(),
           setLimiter: vi.fn(),
           onLufs: () => () => {},
+          setChannelProcessing: vi.fn(),
+          getFallbackReason: () => null,
           resetLufs: vi.fn(),
           dispose,
         }

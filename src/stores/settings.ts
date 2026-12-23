@@ -1,9 +1,29 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-export function normalizeLocaleCode(input: string | null | undefined): 'en' | 'zh_CN' {
+export const SUPPORTED_LOCALES = ['en', 'zh_CN', 'ja', 'ko', 'de', 'es'] as const
+export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number]
+
+export const LOCALE_OPTIONS: ReadonlyArray<{
+  value: SupportedLocale
+  label: string
+  shortLabel: string
+}> = [
+  { value: 'en', label: 'English', shortLabel: 'EN' },
+  { value: 'zh_CN', label: '简体中文', shortLabel: '中' },
+  { value: 'ja', label: '日本語', shortLabel: '日' },
+  { value: 'ko', label: '한국어', shortLabel: '한' },
+  { value: 'de', label: 'Deutsch', shortLabel: 'DE' },
+  { value: 'es', label: 'Español', shortLabel: 'ES' },
+]
+
+export function normalizeLocaleCode(input: string | null | undefined): SupportedLocale {
   const code = (input || '').toLowerCase()
   if (code.startsWith('zh')) return 'zh_CN'
+  if (code.startsWith('ja')) return 'ja'
+  if (code.startsWith('ko')) return 'ko'
+  if (code.startsWith('de')) return 'de'
+  if (code.startsWith('es')) return 'es'
   return 'en'
 }
 
@@ -14,7 +34,7 @@ export function normalizeLocaleCode(input: string | null | undefined): 'en' | 'z
  * language change without the user touching anything. Once the user taps the
  * language toggle, their choice is pinned and the system language is ignored.
  */
-export function resolveLocale(storedLocale: string, manuallySet: boolean): 'en' | 'zh_CN' {
+export function resolveLocale(storedLocale: string, manuallySet: boolean): SupportedLocale {
   if (manuallySet) return normalizeLocaleCode(storedLocale)
   return normalizeLocaleCode(typeof navigator !== 'undefined' ? navigator.language : 'en')
 }

@@ -27,6 +27,7 @@ function mockStore(
     tabs?: CapturedTab[]
     isAutoBalancing?: boolean
     toggleBalance?: ReturnType<typeof vi.fn>
+    toggleTabLock?: ReturnType<typeof vi.fn>
   } = {},
 ) {
   return {
@@ -36,6 +37,7 @@ function mockStore(
       // 2.1: the gain-badge "big" threshold derives from the live boost cap.
       settings: { enabled: true, targetLufs: -14, maxBoostDb: 24, maxCutDb: 60 },
       toggleBalance: overrides.toggleBalance ?? vi.fn(async () => true),
+      toggleTabLock: overrides.toggleTabLock ?? vi.fn(async () => true),
     }),
     hasEnoughSamples: (lufs: { blockCount: number }) => lufs.blockCount >= 1,
   }
@@ -200,6 +202,69 @@ describe('TabList', () => {
       expect(wrapper.find('.tab').exists()).toBe(true)
       const src = wrapper.find('.fav img').attributes('src') ?? ''
       expect(src).not.toMatch(/google\.com/)
+    })
+
+    it('shows DRM / CORS fallback badges instead of spinning on Analyzing', async () => {
+      const wrapper = await remountWith(
+        mockStore({
+          tabs: [
+            createMockTab({
+              tabId: 11,
+              title: 'Netflix Movie',
+              url: 'https://www.netflix.com/watch/1',
+              shortTerm: -Infinity,
+              blockCount: 0,
+              fallbackReason: 'drm',
+            }),
+            createMockTab({
+              tabId: 12,
+              title: 'CORS Video',
+              url: 'https://example.com/v',
+              shortTerm: -Infinity,
+              blockCount: 0,
+              fallbackReason: 'cors',
+            }),
+          ],
+        }),
+      )
+      const badges = wrapper.findAll('.gain.muted.fallback')
+      expect(badges).toHaveLength(2)
+      expect(badges[0]!.text()).toBe('DRM')
+      expect(badges[1]!.text()).toBe('CORS')
+      expect(wrapper.find('.analyzing').exists()).toBe(false)
+    })
+
+    it('toggles per-tab gain lock and displays locked gain even while re-analyzing', async () => {
+      const toggleTabLock = vi.fn(async () => true)
+      const toggleBalance = vi.fn(async () => true)
+      const wrapper = await remountWith(
+        mockStore({
+          tabs: [
+            createMockTab({
+              tabId: 77,
+              title: 'Bilibili Live',
+              url: 'https://live.bilibili.com/77',
+              blockCount: 0,
+              shortTerm: -Infinity,
+              appliedGainDb: 3.5,
+              lockedGainDb: 3.5,
+            }),
+          ],
+          toggleTabLock,
+          toggleBalance,
+        }),
+      )
+
+      const lockBtn = wrapper.find('.lock-btn')
+      expect(lockBtn.exists()).toBe(true)
+      expect(lockBtn.classes()).toContain('locked')
+      expect(wrapper.find('.gain.locked').text()).toBe('+3.5 dB')
+      expect(wrapper.find('.analyzing').exists()).toBe(false)
+
+      await lockBtn.trigger('click')
+      expect(toggleTabLock).toHaveBeenCalledWith(77)
+      // Clicking lock must not bubble to the whole-row A/B bypass handler.
+      expect(toggleBalance).not.toHaveBeenCalled()
     })
   })
 })

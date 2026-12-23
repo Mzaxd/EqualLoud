@@ -16,8 +16,38 @@ import { describe, it, expect, beforeAll } from 'vitest'
 import { i18n } from '@/i18n'
 
 const here = fileURLToPath(new URL('./', import.meta.url))
-const enRaw = JSON.parse(readFileSync(resolve(here, '../locales/en.json'), 'utf-8'))
-const zhCNRaw = JSON.parse(readFileSync(resolve(here, '../locales/zh_CN.json'), 'utf-8'))
+const LOCALE_CODES = ['en', 'zh_CN', 'ja', 'ko', 'de', 'es'] as const
+const rawLocales = Object.fromEntries(
+  LOCALE_CODES.map((code) => [
+    code,
+    JSON.parse(readFileSync(resolve(here, `../locales/${code}.json`), 'utf-8')) as Record<
+      string,
+      unknown
+    >,
+  ]),
+) as Record<(typeof LOCALE_CODES)[number], Record<string, unknown>>
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const enRaw = rawLocales.en as any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const zhCNRaw = rawLocales.zh_CN as any
+
+function collectLeafEntries(obj: Record<string, unknown>, prefix = ''): Array<[string, string]> {
+  const entries: Array<[string, string]> = []
+  for (const [key, value] of Object.entries(obj)) {
+    const path = prefix ? `${prefix}.${key}` : key
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      entries.push(...collectLeafEntries(value as Record<string, unknown>, path))
+    } else {
+      entries.push([path, String(value ?? '')])
+    }
+  }
+  return entries.sort((a, b) => a[0].localeCompare(b[0]))
+}
+
+function extractPlaceholders(text: string): string[] {
+  return [...new Set([...text.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[0]))].sort()
+}
 
 describe('i18n configuration', () => {
   // i18n.ts seeds its initial locale from navigator.language, which in the
@@ -109,6 +139,34 @@ describe('i18n configuration', () => {
     expect(i18n.global.t('autobalance.presets.streaming')).toBe('流媒体')
     expect(i18n.global.t('autobalance.presets.podcast')).toBe('播客')
     expect(i18n.global.t('autobalance.presets.loud')).toBe('响亮')
+    i18n.global.locale.value = prevLocale
+  })
+
+  it.each(LOCALE_CODES)('%s has exact recursive key parity with en.json', (code) => {
+    const enKeys = collectLeafEntries(rawLocales.en).map(([k]) => k)
+    const targetKeys = collectLeafEntries(rawLocales[code]).map(([k]) => k)
+    expect(targetKeys).toEqual(enKeys)
+  })
+
+  it.each(LOCALE_CODES)('%s preserves all placeholders from en.json', (code) => {
+    const enMap = new Map(collectLeafEntries(rawLocales.en))
+    for (const [path, text] of collectLeafEntries(rawLocales[code])) {
+      expect(text.trim().length, `${code}.${path} should be non-empty`).toBeGreaterThan(0)
+      expect(extractPlaceholders(text), `${code}.${path} placeholders`).toEqual(
+        extractPlaceholders(enMap.get(path) ?? ''),
+      )
+    }
+  })
+
+  it.each([
+    ['ja', '音量バランスはオフです'],
+    ['ko', '볼륨 균형이 꺼져 있습니다'],
+    ['de', 'Lautstärkeausgleich ist aus'],
+    ['es', 'El equilibrio de volumen está apagado'],
+  ] as const)('translates popup.status.disabled in %s', (code, expected) => {
+    const prevLocale = i18n.global.locale.value
+    i18n.global.locale.value = code
+    expect(i18n.global.t('popup.status.disabled')).toBe(expected)
     i18n.global.locale.value = prevLocale
   })
 })

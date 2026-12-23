@@ -97,9 +97,17 @@
       "bypass": "直通",
       "dash": "—"
     },
+    "lock": {
+      "lockHint": "锁定当前增益（不受音频刷新影响）",
+      "unlockHint": "已锁定当前增益（点击恢复自动平衡）"
+    },
     "status": {
       "collecting": "分析中……",
-      "ready": "已平衡"
+      "ready": "已平衡",
+      "drmBadge": "DRM",
+      "drmHint": "受硬件 DRM 保护的媒体流——仅支持安全降噪衰减（无法正向增益）。提示：若人声较轻，可在播放器内切换为立体声（非 5.1）音轨。",
+      "corsBadge": "CORS",
+      "corsHint": "站点跨域策略限制——仅支持音量衰减降级模式（无法测量 LUFS 与正向增益）。"
     }
   },
   "settings": {
@@ -183,7 +191,14 @@
     "reloadAll": "刷新所有音频标签",
     "reloaded": "已刷新",
     "localeEn": "English",
-    "localeZh": "简体中文"
+    "localeZh": "简体中文",
+    "diagnosticsTitle": "诊断日志",
+    "diagnosticsHint": "仅保存在本地的警告与错误日志，方便反馈问题——绝不会自动上传任何数据。",
+    "copyLogs": "复制诊断日志",
+    "copiedLogs": "已复制",
+    "downloadLogs": "下载 JSON",
+    "clearLogs": "清空日志",
+    "clearedLogs": "已清空"
   },
   "feedback": {
     "label": "反馈",
@@ -207,7 +222,15 @@
     "responseTip": "增益跟随测量变化的快慢：快 = 响应及时但过渡更突兀；慢 = 过渡柔和、不易察觉。标准为出厂调优的手感。",
     "responseFast": "快",
     "responseNormal": "标准",
-    "responseSlow": "慢"
+    "responseSlow": "慢",
+    "monoMix": "单声道合并",
+    "monoMixTip": "将左右声道混缩为居中单声道，适合单边有声视频、单耳佩戴耳机或无障碍收听。",
+    "monoOn": "开",
+    "monoOff": "关",
+    "channelBalance": "左右声道平衡",
+    "channelBalanceTip": "将立体声平衡向左或向右偏移（双击滑块快速居中）。",
+    "balanceCenter": "居中",
+    "balanceReset": "居中"
   },
   "analysis": {
     "truePeak": "真峰值",
@@ -256,7 +279,10 @@
     "disableSite": "永久排除 {host}",
     "reEnableSite": "恢复均衡 {host}",
     "allowSite": "允许均衡 {host}",
-    "disallowSite": "从允许列表移除 {host}"
+    "disallowSite": "从允许列表移除 {host}",
+    "targetLabel": "站点目标响度",
+    "targetExcluded": "排除（直通）",
+    "targetDefault": "跟随全局"
   },
   "nightMode": {
     "label": "深夜防吵模式",

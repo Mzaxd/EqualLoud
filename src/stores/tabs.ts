@@ -2,7 +2,13 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
 import { MIN_BLOCKS_FOR_RELIABLE_LUFS } from '@/audio/balance'
-import { DEFAULT_MAX_GAIN_DB, FACTORY_PRESETS, PRO_MAX_CUT_DB } from '@/audio/config'
+import {
+  DEFAULT_CHANNEL_BALANCE,
+  DEFAULT_MAX_GAIN_DB,
+  DEFAULT_MONO_MIX,
+  FACTORY_PRESETS,
+  PRO_MAX_CUT_DB,
+} from '@/audio/config'
 import { DEFAULT_NIGHT_SCHEDULE } from '@/audio/night-schedule'
 import {
   POPUP_PORT_NAME,
@@ -55,6 +61,8 @@ export const useTabsStore = defineStore('tabs', () => {
     strengthPct: 100,
     nightMode: false,
     nightSchedule: { ...DEFAULT_NIGHT_SCHEDULE },
+    monoMix: DEFAULT_MONO_MIX,
+    channelBalance: DEFAULT_CHANNEL_BALANCE,
   })
   const presets = ref<UserPreset[]>(FACTORY_PRESETS.map((p) => ({ ...p })))
   const siteRuleMode = ref<SiteRuleMode>('blacklist')
@@ -193,6 +201,20 @@ export const useTabsStore = defineStore('tabs', () => {
     }
   }
 
+  async function toggleTabLock(tabId: number): Promise<boolean> {
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: 'TOGGLE_TAB_LOCK',
+        tabId,
+      })) as { tabs?: CapturedTab[] }
+      if (resp.tabs) tabs.value = resp.tabs
+      return true
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Failed'
+      return false
+    }
+  }
+
   async function setLimiterEnabled(enabled: boolean): Promise<boolean> {
     return patchLimiter({ enabled })
   }
@@ -233,6 +255,8 @@ export const useTabsStore = defineStore('tabs', () => {
     maxCutDb?: number
     responseSpeed?: import('@/audio/config').ResponseSpeed
     strengthPct?: number
+    monoMix?: boolean
+    channelBalance?: number
   }): Promise<boolean> {
     try {
       const resp = (await chrome.runtime.sendMessage({
@@ -499,6 +523,7 @@ export const useTabsStore = defineStore('tabs', () => {
     toggleAutoBalance,
     setTargetLufs,
     toggleBalance,
+    toggleTabLock,
     setLimiterEnabled,
     setLimiterThreshold,
     setLimiterAttack,

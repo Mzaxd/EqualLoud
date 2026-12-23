@@ -786,4 +786,146 @@ describe('background service worker (EqualLoud coordinator)', () => {
     state = (await background.handleMessage({ type: 'GET_STATE' })) as { tabs: TabState[] }
     expect(state.tabs.find((t) => t.tabId === tabId)).toBeUndefined()
   })
+
+  it('propagates fallbackReason, monoMix/channelBalance, and clamps presets to [-36, -6]', async () => {
+    const tabId = 51
+    await background.handleMessage(
+      {
+        type: 'MEDIA_ATTACHED',
+        tabId: -1,
+        title: 'Netflix',
+        url: 'https://www.netflix.com/watch/1',
+        fallbackReason: 'drm',
+      },
+      {
+        tab: { id: tabId, title: 'Netflix', url: 'https://www.netflix.com/watch/1' },
+      } as chrome.runtime.MessageSender,
+    )
+
+    const state = (await background.handleMessage({ type: 'GET_STATE' })) as { tabs: TabState[] }
+    expect(state.tabs.find((t) => t.tabId === tabId)?.fallbackReason).toBe('drm')
+
+    const proRes = (await background.handleMessage({
+      type: 'SET_PRO_SETTINGS',
+      monoMix: true,
+      channelBalance: 0.5,
+    })) as { settings: { monoMix?: boolean; channelBalance?: number } }
+    expect(proRes.settings.monoMix).toBe(true)
+    expect(proRes.settings.channelBalance).toBe(0.5)
+
+    // Preset target clamping uses [-36, -6], not [-60, 0].
+    await background.handleMessage({
+      type: 'SET_PRESETS',
+      presets: [{ id: 'custom-low', name: 'TooQuiet', targetLufs: -50 }],
+    })
+    const applied = (await background.handleMessage({
+      type: 'APPLY_PRESET',
+      id: 'custom-low',
+    })) as { settings: { targetLufs: number } }
+    expect(applied.settings.targetLufs).toBe(-36)
+  })
+
+  it('pins tab gain via TOGGLE_TAB_LOCK and survives same-tab audio refreshes', async () => {
+    const tabId = 60
+    const sender = {
+      tab: { id: tabId, title: 'Bilibili Live', url: 'https://live.bilibili.com/12345' },
+      frameId: 0,
+    } as chrome.runtime.MessageSender
+
+    await background.handleMessage(
+      {
+        type: 'MEDIA_ATTACHED',
+        tabId: -1,
+        title: 'Bilibili Live',
+        url: 'https://live.bilibili.com/12345',
+      },
+      sender,
+    )
+    await vi.advanceTimersByTimeAsync(200)
+    await background.handleMessage(
+      { type: 'LUFS_REPORT', tabId: -1, shortTerm: -20, momentary: -20, blockCount: 20 },
+      sender,
+    )
+    await vi.runAllTimersAsync()
+
+    let state = (await background.handleMessage({ type: 'GET_STATE' })) as { tabs: TabState[] }
+    const initialGain = state.tabs.find((t) => t.tabId === tabId)!.appliedGainDb
+    expect(initialGain).toBeCloseTo(6, 1)
+
+    // Lock the current gain
+    const lockedRes = (await background.handleMessage({
+      type: 'TOGGLE_TAB_LOCK',
+      tabId,
+    })) as { tabs: TabState[] }
+    expect(lockedRes.tabs.find((t) => t.tabId === tabId)?.lockedGainDb).toBeCloseTo(initialGain, 2)
+
+    // Audio refreshes (blockCount drops to 0 then quiet BGM arrives): gain must stay pinned
+    await vi.advanceTimersByTimeAsync(200)
+    await background.handleMessage(
+      { type: 'LUFS_REPORT', tabId: -1, shortTerm: -38, momentary: -38, blockCount: 1 },
+      sender,
+    )
+    await vi.advanceTimersByTimeAsync(200)
+    await background.handleMessage(
+      { type: 'LUFS_REPORT', tabId: -1, shortTerm: -38, momentary: -38, blockCount: 25 },
+      sender,
+    )
+    await vi.runAllTimersAsync()
+    state = (await background.handleMessage({ type: 'GET_STATE' })) as { tabs: TabState[] }
+    const tabAfterRefresh = state.tabs.find((t) => t.tabId === tabId)!
+    expect(tabAfterRefresh.lockedGainDb).toBeCloseTo(initialGain, 2)
+    expect(tabAfterRefresh.appliedGainDb).toBeCloseTo(initialGain, 2)
+
+    // Unlock resumes normal adaptive balancing
+    const unlockedRes = (await background.handleMessage({
+      type: 'TOGGLE_TAB_LOCK',
+      tabId,
+    })) as { tabs: TabState[] }
+    expect(unlockedRes.tabs.find((t) => t.tabId === tabId)?.lockedGainDb).toBeNull()
+  })
+
+  it('uses softReset on same-URL audio refresh so quiet BGM does not cold-start boost', async () => {
+    const tabId = 61
+    const sender = {
+      tab: { id: tabId, title: 'Live Room', url: 'https://live.bilibili.com/999' },
+      frameId: 0,
+    } as chrome.runtime.MessageSender
+
+    await background.handleMessage(
+      {
+        type: 'MEDIA_ATTACHED',
+        tabId: -1,
+        title: 'Live Room',
+        url: 'https://live.bilibili.com/999',
+      },
+      sender,
+    )
+    await vi.advanceTimersByTimeAsync(200)
+    await background.handleMessage(
+      { type: 'LUFS_REPORT', tabId: -1, shortTerm: -18, momentary: -18, blockCount: 30 },
+      sender,
+    )
+    await vi.runAllTimersAsync()
+    let state = (await background.handleMessage({ type: 'GET_STATE' })) as { tabs: TabState[] }
+    const beforeRefresh = state.tabs.find((t) => t.tabId === tabId)!.appliedGainDb
+    expect(beforeRefresh).toBeCloseTo(4, 1)
+
+    // Same URL quality drop resets blockCount to 0, then quiet BGM (-44 LUFS) plays
+    await vi.advanceTimersByTimeAsync(200)
+    await background.handleMessage(
+      { type: 'LUFS_REPORT', tabId: -1, shortTerm: -Infinity, momentary: -Infinity, blockCount: 0 },
+      sender,
+    )
+    await vi.advanceTimersByTimeAsync(200)
+    await background.handleMessage(
+      { type: 'LUFS_REPORT', tabId: -1, shortTerm: -44, momentary: -44, blockCount: 2 },
+      sender,
+    )
+    await vi.runAllTimersAsync()
+
+    state = (await background.handleMessage({ type: 'GET_STATE' })) as { tabs: TabState[] }
+    const afterRefresh = state.tabs.find((t) => t.tabId === tabId)!.appliedGainDb
+    // Should remain near +4 dB rather than cold-starting and jumping to +10/+24 dB
+    expect(afterRefresh).toBeCloseTo(beforeRefresh, 1)
+  })
 })

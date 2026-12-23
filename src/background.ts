@@ -17,14 +17,17 @@
 import { shouldThrottleBalance, type GainDecision } from '@/audio/balance'
 import {
   ALARM_SCAN_PERIOD_MIN,
+  DEFAULT_CHANNEL_BALANCE,
   DEFAULT_LIMITER_SETTINGS,
   DEFAULT_MAX_GAIN_DB,
   DEFAULT_MIN_GAIN_DB,
+  DEFAULT_MONO_MIX,
   DEFAULT_TARGET_LUFS,
   FACTORY_PRESETS,
   MAX_TARGET_LUFS,
   MIN_TARGET_LUFS,
   NIGHT_MODE_PROFILE,
+  normalizeChannelBalance,
   normalizeResponseSpeed,
   PRO_MAX_CUT_DB,
   RESPONSE_TIERS,
@@ -44,6 +47,7 @@ import {
 import {
   isNotification,
   POPUP_PORT_NAME,
+  type FallbackReason,
   type IncomingMessage,
   type LimiterSettings,
   type Settings,
@@ -88,6 +92,36 @@ interface FrameReading {
 }
 const tabFrames = new Map<number, Map<number, FrameReading>>()
 const tabControllers = new Map<number, AdaptiveLoudnessController>()
+/**
+ * Last normalized page URL (origin + path + query, without hash) seen by each
+ * tab's controller. Used to distinguish same-page audio stream refreshes (e.g.
+ * live-stream quality switches → `softReset()`) from navigations to a new
+ * video/page (`reset()`).
+ */
+const tabControllerUrls = new Map<number, string>()
+
+function normalizePageUrl(url: string): string {
+  if (!url) return ''
+  try {
+    const u = new URL(url)
+    return `${u.origin}${u.pathname}${u.search}`
+  } catch {
+    return url.split('#')[0] ?? ''
+  }
+}
+
+function extractUrlHostname(url: string): string {
+  if (!url) return ''
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/^www\./, '')
+  } catch {
+    return ''
+  }
+}
+
+function normalizeFallbackReason(raw: unknown): FallbackReason | undefined {
+  return raw === 'drm' || raw === 'cors' ? raw : undefined
+}
 
 function getOrCreateController(tabId: number): AdaptiveLoudnessController {
   let ctl = tabControllers.get(tabId)
@@ -115,6 +149,8 @@ let settings: Settings = {
   strengthPct: 100,
   nightMode: false,
   nightSchedule: { ...DEFAULT_NIGHT_SCHEDULE },
+  monoMix: DEFAULT_MONO_MIX,
+  channelBalance: DEFAULT_CHANNEL_BALANCE,
 }
 
 let limiter: LimiterSettings = { ...DEFAULT_LIMITER_SETTINGS }
@@ -384,15 +420,29 @@ function ensureTab(
       appliedGainDb: typeof seedGain === 'number' && Number.isFinite(seedGain) ? seedGain : 0,
       maxGainDb: DEFAULT_MAX_GAIN_DB,
       balanceEnabled: true,
+      lockedGainDb: null,
     }
     refreshTabSiteStatus(tab)
     tabs.set(tabId, tab)
+    const normUrl = normalizePageUrl(url)
+    if (normUrl) tabControllerUrls.set(tabId, normUrl)
     if (typeof seedGain === 'number' && Number.isFinite(seedGain)) {
       getOrCreateController(tabId).seedGain(seedGain)
     }
   } else {
     if (title) tab.title = title
-    if (url) tab.url = url
+    if (url) {
+      const prevHost = extractUrlHostname(tab.url)
+      const nextHost = extractUrlHostname(url)
+      if (prevHost && nextHost && prevHost !== nextHost) {
+        tab.lockedGainDb = null
+      }
+      tab.url = url
+      if (!tabControllerUrls.has(tabId)) {
+        const normUrl = normalizePageUrl(url)
+        if (normUrl) tabControllerUrls.set(tabId, normUrl)
+      }
+    }
     tab.isCapturing = true
     refreshTabSiteStatus(tab)
   }
@@ -403,6 +453,7 @@ function removeTab(tabId: number): void {
   tabs.delete(tabId)
   tabFrames.delete(tabId)
   tabControllers.delete(tabId)
+  tabControllerUrls.delete(tabId)
   // Keep the strike counter from leaking entries for tabs we already dropped.
   pingFailures.delete(tabId)
 }
@@ -434,6 +485,10 @@ async function balanceOnce(): Promise<void> {
 
     if (!t.balanceEnabled || t.siteDisabled) {
       bypassed.push(t.tabId)
+      continue
+    }
+    if (typeof t.lockedGainDb === 'number' && Number.isFinite(t.lockedGainDb)) {
+      decisions.push({ tabId: t.tabId, gainDb: t.lockedGainDb })
       continue
     }
     if (!t.isCapturing) continue
@@ -543,6 +598,8 @@ async function pushConfigToTab(tabId: number): Promise<void> {
     target: eff.targetLufs,
     enabled: settings.enabled,
     responseScale: RESPONSE_TIERS[eff.responseSpeed].scale,
+    monoMix: settings.monoMix ?? DEFAULT_MONO_MIX,
+    channelBalance: settings.channelBalance ?? DEFAULT_CHANNEL_BALANCE,
   })
   await sendToTab(tabId, { type: 'SET_LIMITER', settings: limiter })
 }
@@ -628,6 +685,20 @@ async function handleToggleBalance(tabId: number): Promise<{ tabs: TabState[] }>
   return { tabs: Array.from(tabs.values()) }
 }
 
+async function handleToggleTabLock(tabId: number): Promise<{ tabs: TabState[] }> {
+  const t = tabs.get(tabId)
+  if (t) {
+    if (typeof t.lockedGainDb === 'number' && Number.isFinite(t.lockedGainDb)) {
+      t.lockedGainDb = null
+    } else if (t.balanceEnabled && !t.siteDisabled) {
+      t.lockedGainDb = Number.isFinite(t.appliedGainDb) ? t.appliedGainDb : 0
+    }
+    maybeBalance(true)
+    pushStateToPopups()
+  }
+  return { tabs: Array.from(tabs.values()) }
+}
+
 async function handleSetLimiter(
   partial: Partial<LimiterSettings>,
 ): Promise<{ limiter: LimiterSettings }> {
@@ -658,8 +729,10 @@ async function handleSetProSettings(partial: {
   maxCutDb?: number
   responseSpeed?: string
   strengthPct?: number
+  monoMix?: boolean
+  channelBalance?: number
 }): Promise<{ settings: Settings }> {
-  let smoothingChanged = false
+  let configChanged = false
   let decisionChanged = false
 
   if (typeof partial.maxBoostDb === 'number' && Number.isFinite(partial.maxBoostDb)) {
@@ -674,7 +747,7 @@ async function handleSetProSettings(partial: {
   }
   if (partial.responseSpeed !== undefined) {
     const next = normalizeResponseSpeed(partial.responseSpeed)
-    if (next !== settings.responseSpeed) smoothingChanged = true
+    if (next !== settings.responseSpeed) configChanged = true
     settings.responseSpeed = next
   }
   if (typeof partial.strengthPct === 'number' && Number.isFinite(partial.strengthPct)) {
@@ -684,16 +757,28 @@ async function handleSetProSettings(partial: {
     if (next !== settings.strengthPct) decisionChanged = true
     settings.strengthPct = next
   }
+  if (typeof partial.monoMix === 'boolean') {
+    if (partial.monoMix !== (settings.monoMix ?? DEFAULT_MONO_MIX)) configChanged = true
+    settings.monoMix = partial.monoMix
+  }
+  if (typeof partial.channelBalance === 'number' && Number.isFinite(partial.channelBalance)) {
+    const next = normalizeChannelBalance(partial.channelBalance)
+    if (next !== (settings.channelBalance ?? DEFAULT_CHANNEL_BALANCE)) configChanged = true
+    settings.channelBalance = next
+  }
 
   await persistSettings()
-  if (smoothingChanged) {
+  if (configChanged) {
+    const eff = getEffectiveBalanceConfig()
     await Promise.all(
       Array.from(tabs.values()).map((t) =>
         sendToTab(t.tabId, {
           type: 'SET_CONFIG',
-          target: settings.targetLufs,
+          target: eff.targetLufs,
           enabled: settings.enabled,
-          responseScale: RESPONSE_TIERS[settings.responseSpeed].scale,
+          responseScale: RESPONSE_TIERS[eff.responseSpeed].scale,
+          monoMix: settings.monoMix ?? DEFAULT_MONO_MIX,
+          channelBalance: settings.channelBalance ?? DEFAULT_CHANNEL_BALANCE,
         }),
       ),
     )
@@ -711,7 +796,7 @@ async function handleSetProSettings(partial: {
 async function handleApplyPreset(id: string): Promise<{ settings: Settings }> {
   const preset = presets.find((p) => p.id === id)
   if (preset) {
-    settings.targetLufs = Math.max(-60, Math.min(0, preset.targetLufs))
+    settings.targetLufs = Math.max(MIN_TARGET_LUFS, Math.min(MAX_TARGET_LUFS, preset.targetLufs))
     settings.activePresetId = preset.id
     await persistSettings()
     maybeBalance(true)
@@ -734,7 +819,7 @@ async function handleSetPresets(list: unknown): Promise<{ presets: UserPreset[] 
     // immediately — the live target follows the preset it belongs to.
     const active = presets.find((p) => p.id === settings.activePresetId)
     if (active && active.targetLufs !== settings.targetLufs) {
-      settings.targetLufs = Math.max(-60, Math.min(0, active.targetLufs))
+      settings.targetLufs = Math.max(MIN_TARGET_LUFS, Math.min(MAX_TARGET_LUFS, active.targetLufs))
       settingsDirty = true
       maybeBalance(true)
     }
@@ -803,6 +888,8 @@ async function applyNightModeConfig(enabled: boolean): Promise<void> {
         target: eff.targetLufs,
         enabled: settings.enabled,
         responseScale: RESPONSE_TIERS[eff.responseSpeed].scale,
+        monoMix: settings.monoMix ?? DEFAULT_MONO_MIX,
+        channelBalance: settings.channelBalance ?? DEFAULT_CHANNEL_BALANCE,
       }),
     ),
   )
@@ -907,10 +994,11 @@ async function handleNotification(
           : message.title || sender.tab?.title || ''
       const resolvedUrl =
         frameId > 0 ? sender.tab?.url || message.url || '' : message.url || sender.tab?.url || ''
-      ensureTab(senderTabId, resolvedTitle, resolvedUrl, {
+      const attachedTab = ensureTab(senderTabId, resolvedTitle, resolvedUrl, {
         appliedGainDb: seedGain,
         favIconUrl: sender.tab?.favIconUrl,
       })
+      attachedTab.fallbackReason = normalizeFallbackReason(message.fallbackReason)
       let frames = tabFrames.get(senderTabId)
       if (!frames) {
         frames = new Map()
@@ -951,6 +1039,7 @@ async function handleNotification(
         })
         void pushConfigToTab(senderTabId)
       }
+      t.fallbackReason = normalizeFallbackReason(message.fallbackReason)
       let frames = tabFrames.get(senderTabId)
       if (!frames) {
         frames = new Map()
@@ -958,8 +1047,19 @@ async function handleNotification(
       }
       const prev = frames.get(frameId)
       const nextBlockCount = message.blockCount ?? 0
+      const currentPageUrl = normalizePageUrl(t.url)
       if (prev && nextBlockCount < prev.blockCount) {
-        tabControllers.get(senderTabId)?.reset()
+        const prevControllerUrl = tabControllerUrls.get(senderTabId)
+        if (currentPageUrl && prevControllerUrl && currentPageUrl === prevControllerUrl) {
+          // Same-URL audio refresh (e.g. live-stream quality switch): keep
+          // programLufs prior instead of cold-starting on quiet BGM.
+          tabControllers.get(senderTabId)?.softReset()
+        } else {
+          tabControllers.get(senderTabId)?.reset()
+          if (currentPageUrl) tabControllerUrls.set(senderTabId, currentPageUrl)
+        }
+      } else if (currentPageUrl && !tabControllerUrls.has(senderTabId)) {
+        tabControllerUrls.set(senderTabId, currentPageUrl)
       }
       frames.set(frameId, {
         shortTerm: message.shortTerm ?? -Infinity,
@@ -1024,6 +1124,8 @@ export async function handleMessage(
       return handleSetEnabled(message.enabled)
     case 'TOGGLE_BALANCE':
       return handleToggleBalance(message.tabId)
+    case 'TOGGLE_TAB_LOCK':
+      return handleToggleTabLock(message.tabId)
     case 'SET_LIMITER_SETTINGS':
       return handleSetLimiter(message.settings)
     case 'SET_PRO_SETTINGS':
@@ -1032,6 +1134,8 @@ export async function handleMessage(
         maxCutDb: message.maxCutDb,
         responseSpeed: message.responseSpeed,
         strengthPct: message.strengthPct,
+        monoMix: message.monoMix,
+        channelBalance: message.channelBalance,
       })
     case 'APPLY_PRESET':
       return handleApplyPreset(message.id)
@@ -1121,7 +1225,17 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
     return
   }
   if (info.title) t.title = info.title
-  if (info.url) t.url = info.url
+  if (info.url) {
+    const prevHost = extractUrlHostname(t.url)
+    const nextHost = extractUrlHostname(info.url)
+    const wasLocked = typeof t.lockedGainDb === 'number' && Number.isFinite(t.lockedGainDb)
+    t.url = info.url
+    if (prevHost && nextHost && prevHost !== nextHost && wasLocked) {
+      t.lockedGainDb = null
+      maybeBalance(true)
+      pushStateToPopups()
+    }
+  }
   if (info.favIconUrl) t.favIconUrl = info.favIconUrl
 })
 
@@ -1295,6 +1409,7 @@ export function resetState(): void {
   tabs.clear()
   tabFrames.clear()
   tabControllers.clear()
+  tabControllerUrls.clear()
   seenBalancedTabs.clear()
   settings = {
     enabled: true,

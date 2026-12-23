@@ -12,7 +12,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { MAX_SITE_RULES } from '@/audio/config'
+import { MAX_SITE_RULES, MAX_TARGET_LUFS, MIN_TARGET_LUFS } from '@/audio/config'
 import type { SiteRuleMode } from '@/messages/protocol'
 import { normalizeHostname } from '@/storage/site-rules'
 import { useTabsStore } from '@/stores/tabs'
@@ -27,11 +27,24 @@ const rules = computed(() => tabsStore.siteRules)
 const canAdd = computed(() => rules.value.length < MAX_SITE_RULES)
 
 const domainInput = ref('')
+const targetInput = ref<string>('')
 const inputError = ref('')
+
+const TARGET_LUFS_OPTIONS: number[] = []
+for (let v = MAX_TARGET_LUFS; v >= MIN_TARGET_LUFS; v--) {
+  TARGET_LUFS_OPTIONS.push(v)
+}
 
 async function setMode(next: SiteRuleMode): Promise<void> {
   if (mode.value === next) return
   await tabsStore.setSiteRuleMode(next)
+}
+
+function parseTargetSelect(val: string): number | undefined {
+  if (!val) return undefined
+  const n = Number(val)
+  if (!Number.isFinite(n)) return undefined
+  return Math.round(Math.min(MAX_TARGET_LUFS, Math.max(MIN_TARGET_LUFS, n)))
 }
 
 async function addRule(): Promise<void> {
@@ -46,10 +59,24 @@ async function addRule(): Promise<void> {
     return
   }
   if (!canAdd.value) return
-  const ok = await tabsStore.saveSiteRules([...rules.value, { hostname: host }])
+  const targetLufs = parseTargetSelect(targetInput.value)
+  const nextRule = targetLufs !== undefined ? { hostname: host, targetLufs } : { hostname: host }
+  const ok = await tabsStore.saveSiteRules([...rules.value, nextRule])
   if (ok) {
     domainInput.value = ''
+    targetInput.value = ''
   }
+}
+
+async function updateRuleTarget(hostname: string, rawVal: string): Promise<void> {
+  const targetLufs = parseTargetSelect(rawVal)
+  const next = rules.value.map((r) => {
+    if (r.hostname !== hostname) return r
+    return targetLufs !== undefined
+      ? { hostname: r.hostname, targetLufs }
+      : { hostname: r.hostname }
+  })
+  await tabsStore.saveSiteRules(next)
 }
 
 async function removeRule(hostname: string): Promise<void> {
@@ -95,6 +122,14 @@ async function removeRule(hostname: string): Promise<void> {
         :aria-label="t('siteRules.placeholder')"
         @input="inputError = ''"
       />
+      <select v-model="targetInput" class="sel" :aria-label="t('siteRules.targetLabel')">
+        <option value="">
+          {{ mode === 'blacklist' ? t('siteRules.targetExcluded') : t('siteRules.targetDefault') }}
+        </option>
+        <option v-for="lufs in TARGET_LUFS_OPTIONS" :key="lufs" :value="String(lufs)">
+          {{ lufs }} LUFS
+        </option>
+      </select>
       <button class="btn" type="submit" :disabled="!canAdd || !domainInput.trim()">
         {{ t('siteRules.add') }}
       </button>
@@ -108,9 +143,26 @@ async function removeRule(hostname: string): Promise<void> {
     <ul v-else class="list">
       <li v-for="rule in rules" :key="rule.hostname" class="item">
         <span class="host">{{ rule.hostname }}</span>
-        <button class="btn danger" type="button" @click="removeRule(rule.hostname)">
-          {{ t('siteRules.remove') }}
-        </button>
+        <div class="item-actions">
+          <select
+            class="sel"
+            :value="rule.targetLufs !== undefined ? String(rule.targetLufs) : ''"
+            :aria-label="t('siteRules.targetLabel')"
+            @change="updateRuleTarget(rule.hostname, ($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">
+              {{
+                mode === 'blacklist' ? t('siteRules.targetExcluded') : t('siteRules.targetDefault')
+              }}
+            </option>
+            <option v-for="lufs in TARGET_LUFS_OPTIONS" :key="lufs" :value="String(lufs)">
+              {{ lufs }} LUFS
+            </option>
+          </select>
+          <button class="btn danger" type="button" @click="removeRule(rule.hostname)">
+            {{ t('siteRules.remove') }}
+          </button>
+        </div>
       </li>
     </ul>
   </div>
@@ -221,6 +273,30 @@ async function removeRule(hostname: string): Promise<void> {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sel {
+  font: 500 12px / 1 var(--font-mono);
+  color: var(--fg);
+  background: var(--surface-2);
+  border: 1px solid var(--hair);
+  border-radius: 0;
+  padding: 8px 10px;
+  outline: none;
+  cursor: pointer;
+}
+
+.sel:focus-visible {
+  border-color: var(--honey-2);
+  outline: 2px solid var(--honey);
+  outline-offset: -2px;
 }
 
 .btn {
