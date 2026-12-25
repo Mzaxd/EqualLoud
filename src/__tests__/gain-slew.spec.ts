@@ -4,6 +4,22 @@ import { describe, it, expect } from 'vitest'
 import { GainSlew } from '@/audio/gain-slew'
 
 describe('GainSlew', () => {
+  it('limits adaptive returns to zero but resumes from unity after explicit bypass', () => {
+    const slew = new GainSlew({ maxRiseDbPerSec: 20 })
+    expect(slew.next(-18, 0)).toBe(-18)
+    expect(slew.next(0, 100)).toBe(-16)
+    slew.seed(0, 110)
+    expect(slew.next(12, 210)).toBeCloseTo(2)
+  })
+
+  it('inherits a locked gain on replacement and limits subsequent rises normally', () => {
+    const slew = new GainSlew({ maxRiseDbPerSec: 20 })
+    slew.seed(12, 1000)
+    expect(slew.next(12, 1000)).toBe(12)
+    expect(slew.next(24, 1100)).toBeCloseTo(14)
+    expect(slew.next(-6, 1150)).toBe(-6)
+  })
+
   it('holds at the current level on the first call (no dt yet)', () => {
     const slew = new GainSlew({ maxRiseDbPerSec: 20 })
     expect(slew.next(24, 1000)).toBe(0)

@@ -1,6 +1,170 @@
 import { expect, getState, measurePageAudio, sendSwMessage, test } from './fixtures'
 
 test.describe('Audio truth (real Web Audio output verification)', () => {
+  for (const transition of ['remove marker', 'reload successor']) {
+    test(`Bilibili replacement stays silent after pause and rescan: ${transition}`, async ({
+      context,
+      scenarioServer,
+    }) => {
+      const page = await context.newPage()
+      await page.goto(`${scenarioServer.originA}/archetypes/blank.html`)
+      await page.evaluate(
+        async (src) => {
+          const wrap = document.createElement('div')
+          wrap.className = 'bpx-player-video-wrap'
+          const old = document.createElement('video')
+          old.loop = true
+          old.src = src
+          wrap.append(old)
+          document.body.append(wrap)
+          await old.play()
+        },
+        scenarioServer.wavUrl(scenarioServer.originA, { lufs: -22 }),
+      )
+      const level = async () => {
+        const sample = await measurePageAudio(page, 250)
+        expect(sample.sampleCount).toBeGreaterThan(0)
+        return sample.rmsDbfs
+      }
+      await expect.poll(level).toBeGreaterThan(-50)
+      await page.evaluate(
+        async (src) => {
+          const old = document.querySelector('video')!
+          old.classList.add('bpx-player-seamless-replacement')
+          const next = document.createElement('video')
+          next.loop = true
+          next.src = src
+          old.after(next)
+          await next.play()
+        },
+        scenarioServer.wavUrl(scenarioServer.originA, { lufs: -22, seed: 73 }),
+      )
+      await expect.poll(level).toBeGreaterThan(-50)
+      await page.evaluate(() => document.querySelectorAll('video')[1]!.pause())
+      await expect.poll(level).toBeLessThan(-90)
+      await page.evaluate((transition) => {
+        const [old, next] = document.querySelectorAll('video')
+        if (transition === 'remove marker') old!.className = ''
+        else {
+          next!.removeAttribute('src')
+          next!.load()
+        }
+        document.body.append(document.createElement('span'))
+      }, transition)
+      // Sample a sustained window. A poll could pass before a stale graph wakes.
+      const paused = await measurePageAudio(page, 900)
+      expect(paused.sampleCount).toBeGreaterThan(0)
+      expect(paused.rmsDbfs).toBeLessThan(-90)
+      await page.evaluate(
+        async (src) => {
+          const next = document.querySelectorAll('video')[1]!
+          if (!next.hasAttribute('src')) next.src = src
+          await next.play()
+        },
+        scenarioServer.wavUrl(scenarioServer.originA, { lufs: -22, seed: 73 }),
+      )
+      await expect.poll(level).toBeGreaterThan(-50)
+      await page.evaluate(() => document.querySelectorAll('video')[1]!.pause())
+      await expect.poll(level).toBeLessThan(-90)
+    })
+  }
+
+  test('Bilibili live keeps the host gain across a quiet break and quality switch', async ({
+    context,
+    extensionId,
+    scenarioServer,
+  }) => {
+    const page = await context.newPage()
+    // Only the address exercises site selection. Serve all content locally.
+    const url = 'https://live.bilibili.com/12345'
+    await page.route('https://live.bilibili.com/**', async (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/12345') {
+        return route.fulfill({
+          contentType: 'text/html',
+          body: '<!doctype html><video loop src="/host.wav"></video>',
+        })
+      }
+      if (!path.endsWith('.wav')) return route.abort()
+      const src = scenarioServer.wavUrl(scenarioServer.originA, {
+        lufs: path === '/host.wav' ? -18 : -34,
+      })
+      return route.fulfill({ response: await context.request.get(src) })
+    })
+    await page.goto(url)
+    const play = (src: string) =>
+      page.evaluate(async (src) => {
+        const player = document.querySelector('video')!
+        player.src = src
+        await player.play()
+      }, src)
+    const current = async () =>
+      (await getState(context, extensionId)).tabs.find((t) => t.url === url)
+    await play('/host.wav')
+    await expect.poll(async () => (await current())?.blockCount).toBeGreaterThan(20)
+    const initial = (await current())!.appliedGainDb
+    expect(initial).toBeGreaterThan(1)
+    for (const src of ['/quiet.wav', '/reloaded.wav']) {
+      await play(src)
+      await expect.poll(async () => (await current())?.blockCount).toBeLessThan(20)
+      // Wait well beyond the normal 1.6 second pause release.
+      await expect.poll(async () => (await current())?.blockCount).toBeGreaterThan(40)
+      const tab = (await current())!
+      expect(tab.shortTerm).toBeLessThan(-30)
+      expect(tab.lockedGainDb).toBeNull()
+      expect(Math.abs(tab.appliedGainDb - initial)).toBeLessThan(1)
+    }
+    await play('/host.wav')
+    await expect.poll(async () => (await current())?.shortTerm).toBeGreaterThan(-22)
+    expect(Math.abs((await current())!.appliedGainDb - initial)).toBeLessThan(1)
+  })
+
+  test('power, tab bypass and site exclusion each restore the original level after a deep cut', async ({
+    context,
+    extensionId,
+    scenarioServer,
+  }) => {
+    // Isolate gain from peak limiting. A cut > 10 dB exceeds even the maximum
+    // single slew step, so the test cannot accidentally pass on a slow runner.
+    const send = (message: Parameters<typeof sendSwMessage>[2]) =>
+      sendSwMessage(context, extensionId, message)
+    await send({ type: 'SET_LIMITER_SETTINGS', settings: { enabled: false } })
+    await send({ type: 'SET_ENABLED', enabled: false })
+    await send({ type: 'SET_TARGET_LUFS', targetLufs: -26 })
+    const page = await context.newPage()
+    const url = `${scenarioServer.originA}/archetypes/standard.html?signal=sine&lufs=-8&dur=20`
+    await page.goto(url)
+    const tab = async () => (await getState(context, extensionId)).tabs.find((t) => t.url === url)
+    await expect.poll(async () => (await tab())?.blockCount).toBeGreaterThan(5)
+    const tabId = (await tab())!.tabId
+    const level = async () => {
+      const sample = await measurePageAudio(page, 240)
+      expect(sample.sampleCount).toBeGreaterThan(0)
+      return sample.rmsDbfs
+    }
+    const baseline = await level()
+    expect(baseline).toBeGreaterThan(-15)
+    const power = (enabled: boolean) => send({ type: 'SET_ENABLED', enabled })
+    const toggleTab = () => send({ type: 'TOGGLE_BALANCE', tabId })
+    const toggleSite = () => send({ type: 'TOGGLE_SITE_RULE', hostname: new URL(url).hostname })
+    await power(true)
+    const expectCut = () => expect.poll(level).toBeLessThan(baseline - 16)
+    await expectCut()
+    for (const [bypass, resume] of [
+      [() => power(false), () => power(true)],
+      [toggleTab, toggleTab],
+      [toggleSite, toggleSite],
+    ] as const) {
+      await bypass()
+      expect((await tab())!.appliedGainDb).toBe(0)
+      // Allow the short click-free ramp, but not a long series of heartbeats.
+      await page.waitForTimeout(250)
+      expect(Math.abs((await level()) - baseline)).toBeLessThan(0.2)
+      await resume()
+      await expectCut()
+    }
+  })
+
   test('quiet (-28 LUFS) and loud (-8 LUFS) tabs converge in real speaker output and unbalance when toggled off', async ({
     context,
     extensionId,

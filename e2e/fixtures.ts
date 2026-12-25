@@ -44,6 +44,7 @@ interface GetStateResponse {
     truePeakDb?: number
     lra?: number
     appliedGainDb: number
+    lockedGainDb?: number | null
     maxGainDb: number
     balanceEnabled: boolean
     hostname?: string

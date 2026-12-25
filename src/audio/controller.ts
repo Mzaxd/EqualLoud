@@ -138,7 +138,13 @@ export interface ControllerReading {
   limiterCeilingDb?: number
   responseSpeed?: ResponseSpeed
   nightMode?: boolean
+  /** Hold the established programme level during sustained quiet live breaks. */
+  protectLivePauses?: boolean
 }
+
+// Require both a relative drop and a quiet absolute level. A loud ad ending
+// and ordinary speech resuming must still release the post-ad attenuation.
+const LIVE_BACKGROUND_MAX_LUFS = -28
 
 export class AdaptiveLoudnessController {
   private readonly flags: ControllerFlags
@@ -279,6 +285,11 @@ export class AdaptiveLoudnessController {
           this.programLufs > r.targetLufs
             ? this.tuning.postLoudUnlockHoldMs
             : this.tuning.audiblePauseMaxHoldMs
+        if (r.protectLivePauses && isRelativeDrop && obs <= LIVE_BACKGROUND_MAX_LUFS) {
+          // A host can leave for minutes. Resume on a level change, not a
+          // timer. The momentary guard can still attenuate a loud return.
+          activeHoldLimitMs = Infinity
+        }
         if (isPauseDrop) {
           if (this.freezeStartedMs === null) this.freezeStartedMs = nowMs
           const frozenForMs = nowMs - this.freezeStartedMs

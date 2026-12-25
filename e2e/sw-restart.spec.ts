@@ -13,7 +13,7 @@
  */
 import type { Page } from '@playwright/test'
 
-import { test, expect, getState, openPopup } from './fixtures'
+import { test, expect, getState, openPopup, sendSwMessage } from './fixtures'
 
 /** Stop the extension's service worker; it will be re-created on next event. */
 async function killServiceWorker(
@@ -44,6 +44,37 @@ async function awaitServiceWorker(
 }
 
 test.describe('SW restart recovery', () => {
+  test('gain lock survives a same-page stream reload and worker eviction', async ({
+    context,
+    extensionId,
+    scenarioServer,
+  }) => {
+    const page = await context.newPage()
+    const url = `${scenarioServer.originA}/archetypes/standard.html?lufs=-20&dur=20`
+    await page.goto(url)
+    const current = async () =>
+      (await getState(context, extensionId)).tabs.find((t) => t.url === url)
+    await expect.poll(async () => (await current())?.blockCount).toBeGreaterThan(12)
+    const tabId = (await current())!.tabId
+    await sendSwMessage(context, extensionId, { type: 'TOGGLE_TAB_LOCK', tabId })
+    const locked = (await current())!.lockedGainDb
+    expect(locked).toBeGreaterThan(2)
+    await page.click('#switch-src-btn')
+    await expect.poll(async () => (await current())?.shortTerm).toBeLessThan(-25)
+    const reloaded = (await current())!
+    expect(reloaded.appliedGainDb).toBe(locked)
+    await killServiceWorker(context)
+    const wake = await openPopup(context, extensionId)
+    await awaitServiceWorker(context)
+    await wake.close()
+    await expect
+      .poll(async () => (await current())?.blockCount)
+      .toBeGreaterThan(reloaded.blockCount + 5)
+    expect(await current()).toMatchObject({ lockedGainDb: locked, appliedGainDb: locked })
+    await sendSwMessage(context, extensionId, { type: 'TOGGLE_TAB_LOCK', tabId })
+    await expect.poll(async () => (await current())?.appliedGainDb).toBeGreaterThan(10)
+  })
+
   test('balancing resumes after service worker is destroyed and re-created', async ({
     context,
     extensionId,

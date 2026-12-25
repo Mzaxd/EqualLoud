@@ -49,7 +49,7 @@ import {
 } from '@/audio/config'
 import { GainSlew } from '@/audio/gain-slew'
 import { dbToGain } from '@/audio/lufs'
-import type { FallbackReason, LimiterSettings } from '@/messages/protocol'
+import type { FallbackReason, GainMode, LimiterSettings } from '@/messages/protocol'
 import { createLogger } from '@/utils/logger'
 import limiterProcessorUrl from '@/worklets/limiter-processor?worker&url'
 import lufsProcessorUrl from '@/worklets/lufs-processor?worker&url'
@@ -74,7 +74,7 @@ export interface LufsUpdate {
 
 export interface AudioGraphHandle {
   /** Apply a gain decision (dB). Smoothed over GAIN_SMOOTH_TC. */
-  setGain(gainDb: number): void
+  setGain(gainDb: number, mode?: GainMode): void
   /**
    * Rescale the gain-smoothing feel (2.1 reaction speed): multiplies the
    * smoothing time constants, divides the upward slew rate. 1 = normal. No-op
@@ -104,7 +104,7 @@ export interface AudioGraphHandle {
    */
   getFallbackReason(): FallbackReason | null
   /** Tear everything down and release the element. */
-  dispose(): void
+  dispose(reason?: 'superseded'): void
 }
 
 // ---------------------------------------------------------------------------
@@ -414,8 +414,8 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
   /** Shared dispose wrapper: bookkeep lifetime + re-check context teardown. */
   const withLifetime = (h: AudioGraphHandle): AudioGraphHandle => {
     const origDispose = h.dispose.bind(h)
-    h.dispose = () => {
-      origDispose()
+    h.dispose = (reason) => {
+      origDispose(reason)
       // Un-claim on every teardown path so the element stays re-attachable
       // (SPA re-inserting the same node). The web-audio handle's own dispose
       // deletes this too; the volume-fallback paths (CORS-tainted, failed
@@ -453,6 +453,7 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
   const lufsCbs = new Set<(u: LufsUpdate) => void>()
 
   let lastGainDb: number | null = null
+  let lastGainMode: GainMode = 'adaptive'
   let lastResponseScale: number | null = null
   let lastLimiter: LimiterSettings | null = null
   let lastChannelProcessing: { monoMix: boolean; balance: number } | null = null
@@ -491,7 +492,7 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
     if (lastResponseScale !== null) full.setResponseScale(lastResponseScale)
     if (lastLimiter !== null) full.setLimiter(lastLimiter)
     if (lastChannelProcessing !== null) full.setChannelProcessing(lastChannelProcessing)
-    if (lastGainDb !== null) full.setGain(lastGainDb)
+    if (lastGainDb !== null) full.setGain(lastGainDb, lastGainMode)
   }
 
   const enqueuePending = (): void => {
@@ -574,9 +575,10 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
   }
 
   const handle: AudioGraphHandle = {
-    setGain(gainDb) {
+    setGain(gainDb, mode = 'adaptive') {
       lastGainDb = gainDb
-      current.setGain(gainDb)
+      lastGainMode = mode
+      current.setGain(gainDb, mode)
     },
     setResponseScale(scale) {
       lastResponseScale = scale
@@ -601,7 +603,7 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
       if (drmDetected || isDrmProtected(el)) return 'drm'
       return current.getFallbackReason()
     },
-    dispose() {
+    dispose(reason) {
       if (disposed) return
       disposed = true
       el.removeEventListener('encrypted', onEncrypted)
@@ -620,7 +622,7 @@ export function attachAudioGraph(el: HTMLMediaElement): AudioGraphHandle | null 
         pendingEntry = null
       }
       lufsCbs.clear()
-      current.dispose()
+      current.dispose(reason)
       attachedSources.delete(el)
       activeHandleCount = Math.max(0, activeHandleCount - 1)
       // If the extension is being torn down and this was the last handle,
@@ -689,6 +691,7 @@ function buildWebAudioHandle(
   // Slew limiter on the DECISION path: rises capped, drops instant. Starts at
   // 0 dB, matching GainNode.gain.value's factory default on a fresh chain.
   const slew = new GainSlew({ maxRiseDbPerSec: GAIN_RISE_RATE_DB_PER_S })
+  let firstDecision = true
 
   // Reaction-speed tier (2.1): multiplies the smoothing time constants and
   // divides the rise rate. Guarded so a corrupt SET_CONFIG value can only fall
@@ -808,14 +811,33 @@ function buildWebAudioHandle(
   })
 
   return {
-    setGain(gainDb: number) {
+    setGain(gainDb: number, mode = 'adaptive') {
       if (ctx.state === 'closed') return
+      const now = performance.now()
+      // Power-off sends exactly one decision. Slewing upward from a cut would
+      // stop partway to unity without another heartbeat. Let the AudioParam
+      // finish the transition itself and resume future decisions from 0 dB.
+      if (mode === 'bypass') {
+        firstDecision = false
+        currentGainDb = 0
+        slew.seed(0, now)
+        gain.gain.setTargetAtTime(1, ctx.currentTime, 0.03)
+        return
+      }
+      // A replacement element inherits the existing lock before its first
+      // render. Starting again at unity would briefly undo both cuts and boosts.
+      if (firstDecision && mode === 'locked') {
+        currentGainDb = gainDb
+        slew.seed(gainDb, now)
+        gain.gain.setValueAtTime(dbToGain(gainDb), ctx.currentTime)
+      }
+      firstDecision = false
       // Direction-aware smoothing unchanged (see below), but the setpoint first
       // passes the slew limiter: rises may only climb GAIN_RISE_RATE_DB_PER_S
       // (÷ responseScale), drops land instantly. The volume-fallback path needs
       // no slewing (it cannot boost). Verified offline via eval/ scenarios +
       // manual listening; no unit test per the project's pure-functions-only rule.
-      const slewed = slew.next(gainDb, performance.now())
+      const slewed = slew.next(gainDb, now)
       // Direction-aware smoothing: a decrease (loud → target) attacks fast
       // because reducing gain never clicks; an increase (quiet → target)
       // releases slowly to avoid zipper noise. This is the asymmetry you want
@@ -1035,7 +1057,10 @@ export function makeVolumeFallback(
     getFallbackReason() {
       return reason
     },
-    dispose() {
+    dispose(reason) {
+      // Native playback has no source node to disconnect. Never pause an
+      // ordinary DOM move, bypass, or upgrade to the full Web Audio chain.
+      if (reason === 'superseded' && !el.paused) el.pause()
       if (baseVolume !== null) el.volume = baseVolume
     },
   }

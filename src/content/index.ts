@@ -14,7 +14,12 @@ import {
   DEFAULT_MONO_MIX,
   LUFS_REPORT_HZ,
 } from '@/audio/config'
-import type { FallbackReason, SwToContentMessage } from '@/messages/protocol'
+import type {
+  FallbackReason,
+  GainMode,
+  SwToContentMessage,
+  TabGainState,
+} from '@/messages/protocol'
 
 import { attachAudioGraph, ensureContextAndUpgrade } from './audio-graph'
 import { MediaManager, queryAllMediaElements } from './media-manager'
@@ -84,8 +89,6 @@ function startEqualLoud(): void {
   // with `sender.tab.id` on receipt. Kept as a named const for readability.
   const TAB_ID_SENTINEL = -1
 
-  const manager = new MediaManager((el) => attachAudioGraph(el))
-
   // Tracks the handle whose LUFS we report upstream.
   let lastShortTerm = -Infinity
   let lastBlockCount = 0
@@ -104,6 +107,17 @@ function startEqualLoud(): void {
    * the next heartbeat re-balances it. 0 (unity) until the first decision.
    */
   let lastAppliedGainDb = 0
+  let lastGainMode: GainMode = 'adaptive'
+  // Only the worker changes a lock. Echo it while this document lives so a
+  // replacement worker can distinguish a fixed gain from an adaptive decision.
+  const gainState: TabGainState = {}
+  const manager = new MediaManager((el) => {
+    const handle = attachAudioGraph(el)
+    if (lastGainMode === 'locked') {
+      handle?.setGain(lastAppliedGainDb, lastGainMode)
+    }
+    return handle
+  })
   let lastMonoMix = DEFAULT_MONO_MIX
   let lastChannelBalance = DEFAULT_CHANNEL_BALANCE
   let hasPrimary = false
@@ -164,6 +178,7 @@ function startEqualLoud(): void {
       truePeakDb: lastTruePeakDb,
       lra: lastLra,
       appliedGainDb: lastAppliedGainDb,
+      ...gainState,
       fallbackReason: getPrimaryFallbackReason(),
     })
     scheduleReport()
@@ -203,6 +218,7 @@ function startEqualLoud(): void {
         title: document.title,
         url: location.href,
         appliedGainDb: lastAppliedGainDb,
+        ...gainState,
         fallbackReason: handle?.getFallbackReason() ?? undefined,
       })
       ensureHeartbeatRunning()
@@ -216,7 +232,10 @@ function startEqualLoud(): void {
         // Apply to every handle on the page (multi-video sites); the SW
         // computes one gain per tab, which is the right call for the main
         // player and harmless for incidental previews.
-        for (const h of manager.getHandles()) h.setGain(msg.gainDb)
+        gainState.lockedGainDb = msg.lockedGainDb ?? null
+        gainState.balanceEnabled = msg.balanceEnabled ?? true
+        lastGainMode = msg.mode
+        for (const h of manager.getHandles()) h.setGain(msg.gainDb, msg.mode)
         lastAppliedGainDb = msg.gainDb
         break
       case 'SET_CONFIG':
@@ -247,6 +266,7 @@ function startEqualLoud(): void {
           title: document.title,
           url: location.href,
           appliedGainDb: lastAppliedGainDb,
+          ...gainState,
           fallbackReason: getPrimaryFallbackReason(),
         })
         break

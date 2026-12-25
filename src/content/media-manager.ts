@@ -105,17 +105,23 @@ function score(c: MediaCandidate): number {
  * `MediaElementAudioSourceNode` and silences the ghost stream immediately.
  */
 export function isSupersededMedia(el: HTMLMediaElement): boolean {
-  if (!el.classList?.contains('bpx-player-seamless-replacement')) return false
+  if (!el.classList?.contains(REPLACEMENT_CLASS)) return false
   const parent = el.parentElement
   if (!parent) return false
   const siblings = parent.querySelectorAll<HTMLMediaElement>('video, audio')
   for (let i = 0; i < siblings.length; i++) {
     const sibling = siblings[i]!
     if (sibling === el) continue
-    if (sibling.classList?.contains('bpx-player-seamless-replacement')) continue
+    if (sibling.classList?.contains(REPLACEMENT_CLASS)) continue
     if (sibling.readyState >= 2 || sibling.currentTime > 0) return true
   }
   return false
+}
+
+const REPLACEMENT_CLASS = 'bpx-player-seamless-replacement'
+
+function mediaSource(el: HTMLMediaElement): MediaProvider | string {
+  return el.srcObject ?? (el.currentSrc || el.src)
 }
 
 /**
@@ -176,6 +182,9 @@ export function queryAllMediaElements(
  */
 export class MediaManager {
   private readonly handles = new Map<HTMLMediaElement, AudioGraphHandle>()
+  // A replacement marker can disappear or the successor can temporarily lose
+  // readyState. Neither event makes the old, still-playing source safe to reconnect.
+  private readonly retired = new WeakMap<HTMLMediaElement, MediaProvider | string>()
   private readonly observedRoots = new Set<ShadowRoot>()
   private readonly observedPipWindows = new Map<Window, { doc: Document; onPageHide: () => void }>()
   private readonly observer: MutationObserver
@@ -200,7 +209,12 @@ export class MediaManager {
     if (ev === this.lastHandledEvent) return
     this.lastHandledEvent = ev
     const el = ev.target as HTMLMediaElement | null
-    if (!el || !this.handles.has(el)) return
+    if (!el) return
+    if (this.retired.has(el) && (ev.type === 'loadedmetadata' || ev.type === 'play')) {
+      // srcObject and <source> changes need not mutate the element's src attribute.
+      if (this.canReuse(el)) this.rescan()
+    }
+    if (!this.handles.has(el)) return
     // A new source loaded into an existing media element (SPA video swap,
     // Reels/TikTok next clip, ad insert, …). The worklet's block counter, ring
     // buffer and K-weighting states still reflect the PREVIOUS content; without
@@ -362,20 +376,25 @@ export class MediaManager {
       elements.push(...queryAllMediaElements(entry.doc, onShadowRoot))
     }
 
-    // Detach elements no longer present or superseded by a replacement player.
+    // A DOM move (e.g. PiP) is reversible. A confirmed replacement retires
+    // this source even if Bilibili leaves its element in the document.
     for (const el of Array.from(this.handles.keys())) {
-      if (!elements.includes(el) || isSupersededMedia(el)) {
-        this.detach(el)
-      }
+      if (!elements.includes(el)) this.detach(el)
     }
 
     // Attach new elements.
     let attached = false
     for (const el of elements) {
+      if (isSupersededMedia(el)) {
+        this.retire(el)
+        continue
+      }
       if (this.handles.has(el)) continue
+      if (this.retired.has(el) && !this.canReuse(el)) continue
       if (!shouldAttach(el)) continue
       const handle = this.attach(el)
       if (handle) {
+        this.retired.delete(el)
         this.handles.set(el, handle)
         this.classObserver.observe(el, { attributes: true, attributeFilter: ['class'] })
         attached = true
@@ -419,19 +438,30 @@ export class MediaManager {
     let pruned = false
     for (const el of Array.from(this.handles.keys())) {
       if (isSupersededMedia(el)) {
-        this.detach(el)
+        this.retire(el)
         pruned = true
       }
     }
-    if (pruned && this.primary === null) {
-      this.repickPrimary()
-    }
+    // While two hidden players coexist, neither may have won the last pick.
+    if (pruned && this.primary === null) this.repickPrimary()
   }
 
-  private detach(el: HTMLMediaElement): void {
+  private canReuse(el: HTMLMediaElement): boolean {
+    const source = mediaSource(el)
+    return !!source && source !== this.retired.get(el) && !el.classList.contains(REPLACEMENT_CLASS)
+  }
+
+  private retire(el: HTMLMediaElement): void {
+    if (this.retired.has(el)) return
+    this.retired.set(el, mediaSource(el))
+    if (this.handles.has(el)) this.detach(el, 'superseded')
+    else if (!el.paused) el.pause() // Already replaced before our first scan, still native.
+  }
+
+  private detach(el: HTMLMediaElement, reason?: 'superseded'): void {
     const handle = this.handles.get(el)
     if (handle) {
-      handle.dispose()
+      handle.dispose(reason)
       this.handles.delete(el)
     }
     const wasPrimary = this.primary === el

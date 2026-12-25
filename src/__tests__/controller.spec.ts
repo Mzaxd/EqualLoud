@@ -453,6 +453,33 @@ describe('AdaptiveLoudnessController (v2.4)', () => {
     expect(gSil2).toBeCloseTo(gSil1, 4)
   })
 
+  it.each([-30, -34, -40])('protects sustained %i LUFS live breaks across reloads', (level) => {
+    const live = new AdaptiveLoudnessController()
+    const video = new AdaptiveLoudnessController()
+    const read = (nowMs: number, lufs: number, blockCount: number) => ({
+      nowMs,
+      shortTerm: lufs,
+      momentary: lufs,
+      blockCount,
+      maxGainDb: 24,
+      targetLufs: -14,
+    })
+    for (let t = 0; t < 4000; t += 100) {
+      live.update({ ...read(t, -18, 30), protectLivePauses: true })
+      video.update(read(t, -18, 30))
+    }
+    let videoGain = 0
+    for (let t = 0; t < 60000; t += 100) {
+      if (t === 10000 || t === 30000) live.softReset()
+      const input = read(4000 + t, level, 1 + (t % 10000) / 100)
+      expect(live.update({ ...input, protectLivePauses: true })).toBeCloseTo(4)
+      videoGain = video.update(input)
+    }
+    expect(videoGain).toBeGreaterThan(12)
+    expect(live.update({ ...read(64000, -18, 50), protectLivePauses: true })).toBeCloseTo(4)
+    expect(live.update({ ...read(64100, -6, 51), protectLivePauses: true })).toBeLessThanOrEqual(-6)
+  })
+
   it('softReset preserves programLufs and holds gain across same-URL stream refreshes', () => {
     const ctl = new AdaptiveLoudnessController(DEFAULT_CONTROLLER_FLAGS)
     // Establish -18 LUFS livestream speech (+4 dB gain)

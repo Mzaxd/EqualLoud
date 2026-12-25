@@ -5,6 +5,14 @@ All notable changes to **EqualLoud** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.1] — 2026-12-25
+
+### Fixed
+- Prevent a replaced Bilibili video from playing a second audio stream after a page update or a quality switch (#7).
+- Hold the established gain during sustained quiet breaks on Bilibili Live so background audio stays quiet when the host steps away.
+- Keep per-tab gain locks through extension worker restarts and apply the locked gain when a player is replaced.
+- Smoothly restore 0 dB gain when balancing is turned off, a tab is bypassed, or a site is excluded, even after a large volume cut.
+
 ## [3.1.0] — 2026-12-23
 
 ### Added
@@ -175,7 +183,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 「暖夜灯」 dark amber popup theme; bilingual UI (English / 简体中文).
 - Unit test suite (vitest), e2e suite (Playwright), offline algorithm tuner.
 
-[Unreleased]: https://github.com/mzaxd/EqualLoud/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/mzaxd/EqualLoud/compare/v3.1.1...HEAD
+[3.1.1]: https://github.com/mzaxd/EqualLoud/compare/v3.1.0...v3.1.1
 [2.0.1]: https://github.com/mzaxd/EqualLoud/compare/v2.0.0...v2.0.1
 [1.1.0]: https://github.com/mzaxd/EqualLoud/releases/tag/v1.1.0
 [1.0.0]: https://github.com/mzaxd/EqualLoud/releases/tag/v1.0.0

@@ -141,7 +141,8 @@ jobs:
     name: Publish to Microsoft Edge Add-ons
     runs-on: ubuntu-latest
     needs: build
-    if: ${{ !contains(github.event.head_commit.message, '[skip-edge]') }}
+    # Preserve the existing Edge submission even if a tag push omits head_commit.
+    if: ${{ github.ref_name != 'v3.1.1' && !contains(github.event.head_commit.message, '[skip-edge]') }}
     timeout-minutes: 10
 
     steps:

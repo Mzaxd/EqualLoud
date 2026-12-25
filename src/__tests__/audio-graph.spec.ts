@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 
 import {
   canCreateContext,
@@ -124,6 +124,18 @@ describe('makeVolumeFallback', () => {
     handle.setGain(-12)
     expect(el.volume).toBeLessThan(0.3)
     handle.dispose()
+    expect(el.volume).toBeCloseTo(0.7, 5)
+  })
+
+  it('pauses only a superseded native player, preserving its original volume', () => {
+    const pause = vi.fn()
+    const el = { volume: 0.7, paused: false, pause } as unknown as HTMLMediaElement
+    makeVolumeFallback(el, 'cors').dispose()
+    expect(pause).not.toHaveBeenCalled()
+    const handle = makeVolumeFallback(el, 'cors')
+    handle.setGain(-12)
+    handle.dispose('superseded')
+    expect(pause).toHaveBeenCalledOnce()
     expect(el.volume).toBeCloseTo(0.7, 5)
   })
 })

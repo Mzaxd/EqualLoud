@@ -45,6 +45,12 @@ export class GainSlew {
     if (Number.isFinite(rate) && rate > 0) this.maxRiseDbPerSec = rate
   }
 
+  /** Adopt a replacement graph's lock or reset to unity on explicit bypass. */
+  seed(gainDb: number, nowMs: number): void {
+    this.currentDb = gainDb
+    this.lastMs = nowMs
+  }
+
   /** Consume one decision at time `nowMs`; returns the level to actually apply. */
   next(targetDb: number, nowMs: number): number {
     const rawDtMs = this.lastMs === null ? 0 : nowMs - this.lastMs

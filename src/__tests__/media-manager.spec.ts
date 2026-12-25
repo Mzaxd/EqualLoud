@@ -472,6 +472,23 @@ describe('MediaManager (Document Picture-in-Picture)', () => {
         // Subsequent rescan must not re-attach the superseded ghost element.
         manager.rescan()
         expect(manager.getHandleFor(oldVideo)).toBeUndefined()
+
+        // Losing the successor's readiness or the old node's temporary class
+        // must not reconnect its old source, even across DOM moves.
+        Object.defineProperty(newVideo, 'readyState', { value: 0, configurable: true })
+        manager.rescan()
+        expect(manager.getHandleFor(oldVideo)).toBeUndefined()
+        oldVideo.className = ''
+        oldVideo.remove()
+        manager.rescan()
+        wrap.appendChild(oldVideo)
+        manager.rescan()
+        expect(manager.getHandleFor(oldVideo)).toBeUndefined()
+
+        // A genuinely recycled player is usable for a different programme.
+        oldVideo.src = 'https://example.org/next.mp4'
+        oldVideo.dispatchEvent(new Event('loadedmetadata'))
+        expect(manager.getHandleFor(oldVideo)).toBeDefined()
       } finally {
         manager.stop()
         document.body.innerHTML = ''

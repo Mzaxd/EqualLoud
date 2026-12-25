@@ -220,7 +220,7 @@ export interface TabState {
    * When set to a finite dB value, this tab's gain is pinned/locked to that
    * exact level: the adaptive controller is skipped and same-tab audio
    * refreshes (e.g. live-stream quality switches) keep the locked gain until
-   * unlocked by the user. Held in SW memory only (never persisted).
+   * unlocked by the user. Mirrored in content-script memory only.
    */
   lockedGainDb?: number | null
 }
@@ -229,7 +229,13 @@ export interface TabState {
 // Content → SW (notifications; no response expected)
 // ---------------------------------------------------------------------------
 
-export interface MediaAttachedMessage {
+/** Volatile state echoed only to seed a missing tab after worker eviction. */
+export interface TabGainState {
+  lockedGainDb?: number | null
+  balanceEnabled?: boolean
+}
+
+export interface MediaAttachedMessage extends TabGainState {
   type: 'MEDIA_ATTACHED'
   tabId: number
   title: string
@@ -246,7 +252,7 @@ export interface MediaAttachedMessage {
   fallbackReason?: FallbackReason
 }
 
-export interface LufsReportMessage {
+export interface LufsReportMessage extends TabGainState {
   type: 'LUFS_REPORT'
   tabId: number
   shortTerm: number
@@ -295,10 +301,14 @@ export type ContentToSwMessage = MediaAttachedMessage | LufsReportMessage | TabU
 // SW → Content (directed via chrome.tabs.sendMessage, or broadcast)
 // ---------------------------------------------------------------------------
 
-export interface SetGainMessage {
+/** Bypass is a one-shot return to unity. An adaptive 0 dB still obeys the rise cap. */
+export type GainMode = 'adaptive' | 'locked' | 'bypass'
+
+export interface SetGainMessage extends TabGainState {
   type: 'SET_GAIN'
   tabId: number
   gainDb: number
+  mode: GainMode
 }
 
 export interface SetConfigMessage {

@@ -50,9 +50,11 @@ import {
   type FallbackReason,
   type IncomingMessage,
   type LimiterSettings,
+  type SetGainMessage,
   type Settings,
   type SiteRule,
   type SiteRuleMode,
+  type TabGainState,
   type TabState,
   type UserPreset,
 } from '@/messages/protocol'
@@ -393,11 +395,12 @@ function ensureTab(
   tabId: number,
   title: string,
   url: string,
-  seed?: { appliedGainDb?: number; favIconUrl?: string },
+  seed?: TabGainState & { appliedGainDb?: number; favIconUrl?: string },
 ): TabState {
   let tab = tabs.get(tabId)
   if (!tab) {
     const seedGain = seed?.appliedGainDb
+    const lock = seed?.lockedGainDb
     tab = {
       tabId,
       title,
@@ -419,10 +422,18 @@ function ensureTab(
       // Falls back to 0 dB (unity) for first-ever attach or older CS.
       appliedGainDb: typeof seedGain === 'number' && Number.isFinite(seedGain) ? seedGain : 0,
       maxGainDb: DEFAULT_MAX_GAIN_DB,
-      balanceEnabled: true,
-      lockedGainDb: null,
+      balanceEnabled: seed?.balanceEnabled !== false,
+      lockedGainDb:
+        typeof lock === 'number' &&
+        Number.isFinite(lock) &&
+        lock >= DEFAULT_MIN_GAIN_DB &&
+        lock <= DEFAULT_MAX_GAIN_DB
+          ? lock
+          : null,
     }
     refreshTabSiteStatus(tab)
+    if (!settings.enabled || !tab.balanceEnabled || tab.siteDisabled) tab.appliedGainDb = 0
+    else if (tab.lockedGainDb != null) tab.appliedGainDb = tab.lockedGainDb
     tabs.set(tabId, tab)
     const normUrl = normalizePageUrl(url)
     if (normUrl) tabControllerUrls.set(tabId, normUrl)
@@ -513,6 +524,7 @@ async function balanceOnce(): Promise<void> {
       limiterCeilingDb: limiter.thresholdDb,
       responseSpeed: eff.responseSpeed,
       nightMode: settings.nightMode,
+      protectLivePauses: verdict.hostname === 'live.bilibili.com',
     })
     decisions.push({ tabId: t.tabId, gainDb })
   }
@@ -537,7 +549,7 @@ async function balanceOnce(): Promise<void> {
         nudgeCountChanged = true
       }
     }
-    sends.push(sendToTab(d.tabId, { type: 'SET_GAIN', tabId: d.tabId, gainDb: d.gainDb }))
+    sends.push(sendGain(t))
   }
   if (nudgeCountChanged) {
     void persistReviewNudge()
@@ -588,6 +600,20 @@ async function sendToTab(tabId: number, message: unknown): Promise<boolean> {
     // for discarded tabs alive forever).
     return false
   }
+}
+
+/** Send the lock separately from the effective gain (unity during bypass). */
+function sendGain(t: TabState): Promise<boolean> {
+  const bypass = !settings.enabled || !t.balanceEnabled || t.siteDisabled
+  const message: SetGainMessage = {
+    type: 'SET_GAIN',
+    tabId: t.tabId,
+    gainDb: bypass ? 0 : t.appliedGainDb,
+    mode: bypass ? 'bypass' : t.lockedGainDb != null ? 'locked' : 'adaptive',
+    lockedGainDb: t.lockedGainDb ?? null,
+    balanceEnabled: t.balanceEnabled,
+  }
+  return sendToTab(t.tabId, message)
 }
 
 /** Push current settings + limiter to a content script (used on attach/ping). */
@@ -659,10 +685,12 @@ async function handleSetEnabled(enabled: boolean): Promise<{ settings: Settings 
   await persistSettings()
   if (!enabled) {
     // When disabled, restore unity gain on every tab so we stop touching audio.
+    const sends: Promise<boolean>[] = []
     for (const t of tabs.values()) {
       t.appliedGainDb = 0
-      await sendToTab(t.tabId, { type: 'SET_GAIN', tabId: t.tabId, gainDb: 0 })
+      sends.push(sendGain(t))
     }
+    await Promise.all(sends)
   } else {
     maybeBalance(true)
   }
@@ -690,10 +718,11 @@ async function handleToggleTabLock(tabId: number): Promise<{ tabs: TabState[] }>
   if (t) {
     if (typeof t.lockedGainDb === 'number' && Number.isFinite(t.lockedGainDb)) {
       t.lockedGainDb = null
-    } else if (t.balanceEnabled && !t.siteDisabled) {
+    } else if (settings.enabled && t.balanceEnabled && !t.siteDisabled) {
       t.lockedGainDb = Number.isFinite(t.appliedGainDb) ? t.appliedGainDb : 0
     }
-    maybeBalance(true)
+    if (settings.enabled) maybeBalance(true)
+    else await sendGain(t)
     pushStateToPopups()
   }
   return { tabs: Array.from(tabs.values()) }
@@ -996,6 +1025,8 @@ async function handleNotification(
         frameId > 0 ? sender.tab?.url || message.url || '' : message.url || sender.tab?.url || ''
       const attachedTab = ensureTab(senderTabId, resolvedTitle, resolvedUrl, {
         appliedGainDb: seedGain,
+        lockedGainDb: message.lockedGainDb,
+        balanceEnabled: message.balanceEnabled,
         favIconUrl: sender.tab?.favIconUrl,
       })
       attachedTab.fallbackReason = normalizeFallbackReason(message.fallbackReason)
@@ -1016,12 +1047,8 @@ async function handleNotification(
         })
       }
       await pushConfigToTab(senderTabId)
-      if (wasMissing && Number.isFinite(seedGain)) {
-        await sendToTab(senderTabId, {
-          type: 'SET_GAIN',
-          tabId: senderTabId,
-          gainDb: seedGain,
-        })
+      if ((wasMissing && Number.isFinite(seedGain)) || !settings.enabled) {
+        await sendGain(attachedTab)
       } else {
         maybeBalance(true)
       }
@@ -1035,6 +1062,8 @@ async function handleNotification(
       if (!t) {
         t = ensureTab(senderTabId, sender.tab?.title ?? '', sender.tab?.url ?? '', {
           appliedGainDb: message.appliedGainDb,
+          lockedGainDb: message.lockedGainDb,
+          balanceEnabled: message.balanceEnabled,
           favIconUrl: sender.tab?.favIconUrl,
         })
         void pushConfigToTab(senderTabId)

@@ -182,7 +182,7 @@ describe('background service worker (EqualLoud coordinator)', () => {
     // no separate SET_MUTED message. The SW drives the content graph to 0 dB.
     expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
       4,
-      expect.objectContaining({ type: 'SET_GAIN', tabId: 4, gainDb: 0 }),
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 4, gainDb: 0, mode: 'bypass' }),
     )
   })
 
@@ -195,7 +195,7 @@ describe('background service worker (EqualLoud coordinator)', () => {
     // -14 - (-20) = +6 dB — back to balancing.
     expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
       7,
-      expect.objectContaining({ type: 'SET_GAIN', tabId: 7, gainDb: 6 }),
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 7, gainDb: 6, mode: 'adaptive' }),
     )
   })
 
@@ -208,8 +208,26 @@ describe('background service worker (EqualLoud coordinator)', () => {
 
     expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
       5,
-      expect.objectContaining({ type: 'SET_GAIN', tabId: 5, gainDb: 0 }),
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 5, gainDb: 0, mode: 'bypass' }),
     )
+  })
+
+  it('distinguishes adaptive unity, a zero dB lock and explicit bypass', async () => {
+    seedTab({ tabId: 56, shortTerm: -14 })
+    const expectMode = (mode: string) => {
+      expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(
+        56,
+        expect.objectContaining({ type: 'SET_GAIN', gainDb: 0, mode }),
+      )
+    }
+    await background.handleMessage({ type: 'SET_ENABLED', enabled: true })
+    expectMode('adaptive')
+    await background.handleMessage({ type: 'TOGGLE_TAB_LOCK', tabId: 56 })
+    expectMode('locked')
+    await background.handleMessage({ type: 'SET_ENABLED', enabled: false })
+    expectMode('bypass')
+    await background.handleMessage({ type: 'SET_ENABLED', enabled: true })
+    expectMode('locked')
   })
 
   // --- TAB_UNLOAD drops the tab -----------------------------------------------
@@ -671,7 +689,7 @@ describe('background service worker (EqualLoud coordinator)', () => {
     await background.handleMessage({ type: 'TOGGLE_SITE_RULE', hostname: 'spotify.com' })
     expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
       40,
-      expect.objectContaining({ type: 'SET_GAIN', tabId: 40, gainDb: 0 }),
+      expect.objectContaining({ type: 'SET_GAIN', tabId: 40, gainDb: 0, mode: 'bypass' }),
     )
     ;(chrome.tabs.sendMessage as ReturnType<typeof vi.fn>).mockClear()
     await background.handleMessage({ type: 'TOGGLE_SITE_RULE', hostname: 'spotify.com' })
@@ -882,6 +900,82 @@ describe('background service worker (EqualLoud coordinator)', () => {
       tabId,
     })) as { tabs: TabState[] }
     expect(unlockedRes.tabs.find((t) => t.tabId === tabId)?.lockedGainDb).toBeNull()
+  })
+
+  it.each(['MEDIA_ATTACHED', 'LUFS_REPORT'] as const)(
+    'restores lock on cold %s only',
+    async (type) => {
+      const sender = {
+        tab: { id: 70, url: 'https://example.org/watch' },
+      } as chrome.runtime.MessageSender
+      const report = {
+        type: 'LUFS_REPORT' as const,
+        tabId: 999,
+        appliedGainDb: 4,
+        lockedGainDb: 4,
+        shortTerm: -38,
+        momentary: -38,
+        blockCount: 30,
+      }
+      await background.handleMessage(
+        type === 'LUFS_REPORT'
+          ? report
+          : {
+              ...report,
+              type,
+              title: 'Watch',
+              url: sender.tab!.url!,
+            },
+        sender,
+      )
+      await vi.advanceTimersByTimeAsync(200)
+      const state = async () =>
+        (await background.handleMessage({ type: 'GET_STATE' })) as { tabs: TabState[] }
+      expect((await state()).tabs).toMatchObject([{ tabId: 70, lockedGainDb: 4, appliedGainDb: 4 }])
+      expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+        70,
+        expect.objectContaining({ type: 'SET_GAIN', lockedGainDb: 4, gainDb: 4 }),
+      )
+      await background.handleMessage({ type: 'TOGGLE_TAB_LOCK', tabId: 70 })
+      await vi.advanceTimersByTimeAsync(200)
+      // A late message from another frame must never undo a user unlock.
+      await background.handleMessage(report, { ...sender, frameId: 2 })
+      expect((await state()).tabs[0]!.lockedGainDb).toBeNull()
+    },
+  )
+
+  it('keeps a restored zero dB lock distinct from bypass and rejects invalid lock values', async () => {
+    const report = {
+      type: 'LUFS_REPORT' as const,
+      tabId: -1,
+      appliedGainDb: 0,
+      lockedGainDb: 0,
+      balanceEnabled: false,
+      shortTerm: -38,
+      blockCount: 30,
+    }
+    await background.handleMessage(report, { tab: { id: 71 } } as chrome.runtime.MessageSender)
+    await background.handleMessage({ ...report, lockedGainDb: 500 }, {
+      tab: { id: 72 },
+    } as chrome.runtime.MessageSender)
+    const state = (await background.handleMessage({ type: 'GET_STATE' })) as { tabs: TabState[] }
+    expect(state.tabs).toMatchObject([
+      { tabId: 71, lockedGainDb: 0, balanceEnabled: false, appliedGainDb: 0 },
+      { tabId: 72, lockedGainDb: null },
+    ])
+  })
+
+  it('protects prolonged BGM only on the live host', async () => {
+    const live = seedTab({ tabId: 81, url: 'https://live.bilibili.com/1234', shortTerm: -18 })
+    const video = seedTab({ tabId: 82, url: 'https://www.bilibili.com/video/BV1', shortTerm: -18 })
+    await background.handleMessage({ type: 'SET_TARGET_LUFS', targetLufs: -14 })
+    for (let tick = 0; tick < 20; tick++) {
+      await vi.advanceTimersByTimeAsync(1000)
+      live.shortTerm = video.shortTerm = live.momentary = video.momentary = -34
+      await background.handleMessage({ type: 'SET_TARGET_LUFS', targetLufs: -14 })
+    }
+    expect(live.appliedGainDb).toBeCloseTo(4)
+    expect(video.appliedGainDb).toBeGreaterThan(12)
   })
 
   it('uses softReset on same-URL audio refresh so quiet BGM does not cold-start boost', async () => {

@@ -86,14 +86,22 @@ jobs:
         run: pnpm verify:dist
 
   e2e:
-    name: Browser E2E (shard ${{ matrix.shard }})
+    name: Browser E2E (${{ matrix.suite }})
     needs: verify
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: ['1/2', '2/2']
+        include:
+          - os: ubuntu-24.04
+            suite: '1/2'
+          - os: ubuntu-24.04
+            suite: '2/2'
+          # Puppeteer launches the real toolbar popup in a sandboxed Chromium.
+          # Ubuntu's hosted runner blocks that launch before the extension loads.
+          - os: windows-latest
+            suite: popup
 
     steps:
       - name: Checkout
@@ -119,8 +127,13 @@ jobs:
         with:
           name: equalloud-dist
 
-      - name: Run Playwright E2E shard ${{ matrix.shard }}
-        run: xvfb-run --auto-servernum pnpm exec playwright test --shard=${{ matrix.shard }}
+      - name: Run Playwright E2E shard ${{ matrix.suite }}
+        if: matrix.suite != 'popup'
+        run: xvfb-run --auto-servernum pnpm exec playwright test --project=chromium-extension --project=chromium-strict-autoplay --shard=${{ matrix.suite }}
+
+      - name: Test real toolbar popup
+        if: matrix.suite == 'popup'
+        run: pnpm exec playwright test --project=chromium-popup
 
       - name: Upload E2E failure artifacts
         if: failure()

@@ -3,8 +3,8 @@ import { defineConfig, devices } from '@playwright/test'
 /**
  * Playwright config for EqualLoud E2E.
  *
- * Splits normal E2E from `autoplay-strict.spec.ts`, which launches Chromium
- * under `--autoplay-policy=document-user-activation-required`.
+ * The toolbar popup uses a separate Puppeteer browser. Keep it independently
+ * selectable in CI while the default local run still covers all projects.
  */
 export default defineConfig({
   testDir: './e2e',
@@ -24,12 +24,16 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium-extension',
-      testIgnore: /autoplay-strict\.spec\.ts/,
+      testIgnore: /(?:autoplay-strict|popup)\.spec\.ts$/,
       use: {
         channel: 'chromium',
         headless: true,
         ...devices['Desktop Chrome'],
       },
+    },
+    {
+      name: 'chromium-popup',
+      testMatch: /popup\.spec\.ts$/,
     },
     {
       name: 'chromium-strict-autoplay',

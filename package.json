@@ -1,6 +1,6 @@
 {
   "name": "equalloud",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "Automatically balance loudness across every video/audio tab — install and forget.",
   "keywords": [
     "chrome-extension",
