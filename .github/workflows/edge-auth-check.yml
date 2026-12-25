@@ -1,0 +1,53 @@
+# Manual read-only health check for Microsoft Edge Add-ons Publish API secrets.
+# Safe to run while a submission is in review: it only queries a non-existent
+# operation ID and never uploads or submits a package.
+name: Edge Auth Check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    name: Verify Edge Publish API credentials
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Probe Edge Publish API (read-only)
+        env:
+          PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+          CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          API_KEY: ${{ secrets.EDGE_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PRODUCT_ID}" ] || [ -z "${CLIENT_ID}" ] || [ -z "${API_KEY}" ]; then
+            echo "Missing one or more secrets: EDGE_PRODUCT_ID, EDGE_CLIENT_ID, EDGE_API_KEY"
+            exit 1
+          fi
+
+          URL="https://api.addons.microsoftedge.microsoft.com/v1/products/${PRODUCT_ID}/submissions/draft/package/operations/00000000-0000-0000-0000-000000000000"
+          HTTP_CODE=$(curl -sS -o /tmp/resp.txt -w "%{http_code}" \
+            -H "Authorization: ApiKey ${API_KEY}" \
+            -H "X-ClientID: ${CLIENT_ID}" \
+            "${URL}")
+
+          echo "HTTP status: ${HTTP_CODE}"
+          cat /tmp/resp.txt
+          echo
+
+          case "${HTTP_CODE}" in
+            401|403)
+              echo "::error::Authentication failed (HTTP ${HTTP_CODE}). Check EDGE_CLIENT_ID and EDGE_API_KEY."
+              exit 1
+              ;;
+            404|400)
+              echo "Credentials verified! API accepted authentication (expected ${HTTP_CODE} for dummy operation ID)."
+              ;;
+            200)
+              echo "Credentials verified! (HTTP 200)"
+              ;;
+            *)
+              echo "::warning::Unexpected HTTP status ${HTTP_CODE}; inspect response above."
+              exit 1
+              ;;
+          esac
